@@ -1,0 +1,25 @@
+{
+  "public_key_b64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEATHWlxYR/nh/ybEFyD6LIucS11hhzCDP0cLoj40swmGp9TvqFhaScZzPUQAbWks5KQzYs/MqpJQVr7bwhogI4Q==",
+  "vectors": [
+    {
+      "name": "empty_body",
+      "method": "POST",
+      "path": "/v1/status?full=1&tag=a%2Fb",
+      "timestamp": 1700000000,
+      "nonce": "0123456789abcdef",
+      "body": "",
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature_b64": "MEQCIAjQkg9JW1tQ/IBADcKW20ChWA6qlkxGv3H2Wmi+OGyIAiAQTSjIVEPzhmerq+QwWHLLSvhQDM6PNmgnbpxOK8ODRA=="
+    },
+    {
+      "name": "utf8_body",
+      "method": "post",
+      "path": "/v1/chat/bot-planner?mode=raw&message=a%2Fb",
+      "timestamp": 1700000060,
+      "nonce": "ABCDEFGHIJKLMNOP_1234-",
+      "body": "Crème brûlée – test 日本",
+      "body_sha256": "bcbb017ff9beb676147a699e8cd0338e408a3dfcf3835680f8530df713062179",
+      "signature_b64": "MEUCIEi2Jw9EK4iO4j6vR5FNejTPk+fFfUzF9wRcUgN54NO1AiEAoGkYW2pXDRYZ+LQ3MP1iVawkWM4zJzfqDJHs7fDeDFU="
+    }
+  ]
+}

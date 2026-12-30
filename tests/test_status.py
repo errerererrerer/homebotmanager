@@ -1,0 +1,502 @@
+"""Tests for server status collection and its signed status endpoint."""
+
+import base64
+import subprocess
+import time
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import Mock, call, patch
+
+import pytest
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from homebotmanager.app import create_app
+from homebotmanager.bots import BotStatus
+from homebotmanager.config import BotConfig, ModelConfig, Settings
+from homebotmanager.security import (
+    DEVICE_HEADER,
+    KEY_HEADER,
+    NONCE_HEADER,
+    SIGNATURE_HEADER,
+    TIME_HEADER,
+    canonical_request,
+)
+from homebotmanager.status import create_router, current_mode, group_running, queue_held, service_states
+from homebotmanager.store import Phone, save_phone
+
+_BOTS = (
+    BotConfig(name="bot-planner", port=8645, label="bot-planner"),
+    BotConfig(name="bot-coder", port=8642, label="bot-coder"),
+    BotConfig(name="bot-reviewer", port=8644, label="bot-reviewer"),
+    BotConfig(name="bot-admin", port=8646, label="bot-admin"),
+    BotConfig(name="bot-assistant", port=8647, label="bot-assistant"),
+)
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout", "expected"),
+    [
+        (0, "active\n", "active"),
+        (3, "inactive\n", "inactive"),
+        (1, "inactive\n", "inactive"),
+        (0, "inactive\n", "inactive"),
+        (2, "failed\n", "unknown"),
+        (0, "activating\n", "unknown"),
+    ],
+)
+def test_service_states_map_command_results(returncode: int, stdout: str, expected: str) -> None:
+    """Each systemctl result maps to one safe public service state."""
+    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout))
+
+    assert service_states(runner, _status_models()) == {
+        "first.service": expected,
+        "second.service": expected,
+    }
+    assert runner.call_args_list == [
+        call(
+            ["systemctl", "--user", "is-active", "first.service"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+        ),
+        call(
+            ["systemctl", "--user", "is-active", "second.service"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+        ),
+    ]
+
+
+def test_service_states_convert_timeouts_to_unknown() -> None:
+    """A timed-out service is unknown without hiding the other service result."""
+    runner = Mock(
+        side_effect=[
+            subprocess.TimeoutExpired(cmd=["systemctl"], timeout=1.5),
+            subprocess.CompletedProcess(args=[], returncode=0, stdout="active\n"),
+        ]
+    )
+
+    assert service_states(runner, _status_models(), timeout=1.5) == {
+        "first.service": "unknown",
+        "second.service": "active",
+    }
+    assert [item.kwargs["timeout"] for item in runner.call_args_list] == [1.5, 1.5]
+
+
+def _mode_bots(states: tuple[str | None, str | None]) -> list[BotStatus]:
+    """Build only the coder and assistant states relevant to mode selection."""
+    return [
+        BotStatus(name=name, state=state, tasks=None)
+        for name, state in zip(("bot-coder", "bot-assistant"), states, strict=True)
+        if state is not None
+    ]
+
+
+@pytest.mark.parametrize(
+    ("services", "states", "expected"),
+    [
+        ({"first.service": "active", "second.service": "inactive"}, ("running", "running"), "first"),
+        ({"first.service": "inactive", "second.service": "active"}, ("running", "stopped"), "second"),
+        ({"first.service": "inactive", "second.service": "inactive"}, ("running", "running"), "mixed"),
+        ({"first.service": "inactive", "second.service": "inactive"}, ("running", "stopped"), "mixed"),
+        ({"first.service": "active", "second.service": "inactive"}, ("stopped", "running"), "mixed"),
+        ({"first.service": "inactive", "second.service": "active"}, ("running", "unresponsive"), "mixed"),
+        ({"first.service": "active", "second.service": "active"}, (None, None), "mixed"),
+        ({"first.service": "active", "second.service": "inactive"}, ("running", None), "mixed"),
+    ],
+)
+def test_current_mode_requires_the_complete_bot_and_service_combination(
+    services: dict[str, str], states: tuple[str | None, str | None], expected: str
+) -> None:
+    """Only complete configured bot and service combinations select a model."""
+    assert current_mode(services, _mode_bots(states), models=_status_models()) == expected
+
+
+def _model(
+    model_id: str,
+    service: str,
+    running: tuple[str, ...] = (),
+    stopped: tuple[str, ...] = (),
+) -> ModelConfig:
+    """Build one configured model for status selection tests."""
+    return ModelConfig(
+        id=model_id,
+        label=model_id,
+        service=service,
+        command=(f"/bin/{model_id}",),
+        running_bots=running,
+        stopped_bots=stopped,
+    )
+
+
+def _status_models() -> tuple[ModelConfig, ...]:
+    """Build the two explicit models used by status selection tests."""
+    return (
+        ModelConfig(
+            id="first",
+            label="first",
+            service="first.service",
+            command=("/bin/first",),
+            running_bots=("bot-coder", "bot-assistant"),
+        ),
+        ModelConfig(
+            id="second",
+            label="second",
+            service="second.service",
+            command=("/bin/second",),
+            running_bots=("bot-coder",),
+            stopped_bots=("bot-assistant",),
+        ),
+    )
+
+
+def test_service_states_deduplicates_configured_services() -> None:
+    """Two models sharing one service produce exactly one systemctl query."""
+    models = (_model("one", "shared.service"), _model("two", "shared.service"))
+    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout="active\n"))
+
+    assert service_states(runner, models=models) == {"shared.service": "active"}
+    assert runner.call_count == 1
+    assert runner.call_args.args[0] == ["systemctl", "--user", "is-active", "shared.service"]
+
+
+def test_current_mode_uses_the_first_ready_configured_model() -> None:
+    """Configured requirements select the first match, including a model without bots."""
+    models = (
+        _model("first", "first.service", running=("bot-coder",)),
+        _model("second", "second.service"),
+    )
+    bots = [BotStatus(name="bot-coder", state="running", tasks=1)]
+
+    assert current_mode({"first.service": "active", "second.service": "active"}, bots, models=models) == "first"
+    assert current_mode({"second.service": "active"}, [], models=models[1:]) == "second"
+
+
+def test_empty_models_have_no_services_or_mode() -> None:
+    """An empty model list performs no service query and yields mixed mode."""
+    runner = Mock()
+
+    assert service_states(runner, models=()) == {}
+    assert current_mode({}, [], models=()) == "mixed"
+    runner.assert_not_called()
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_queue_held_checks_the_dispatch_marker(tmp_path: Path, held: bool) -> None:
+    """The queue is held exactly when planner-dispatch.hold exists."""
+    if held:
+        (tmp_path / "planner-dispatch.hold").touch()
+
+    assert queue_held(tmp_path) is held
+
+
+@pytest.mark.parametrize(("returncode", "expected"), [(0, True), (1, False), (2, None), (-1, None)])
+def test_group_running_maps_pgrep_exit_codes(returncode: int, expected: bool | None) -> None:
+    """Only pgrep codes zero and one have a definite running-group answer."""
+    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=returncode, stdout=""))
+
+    assert group_running(runner) is expected
+    runner.assert_called_once_with(
+        ["pgrep", "-f", r"^(/usr)?(/bin/)?bash [^ ]*run-group[^ ]*\.sh"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=5.0,
+    )
+
+
+def test_group_running_converts_timeout_to_unknown() -> None:
+    """A pgrep timeout is unknown rather than a definite false value."""
+    runner = Mock(side_effect=subprocess.TimeoutExpired(cmd=["pgrep"], timeout=2.0))
+
+    assert group_running(runner, timeout=2.0) is None
+    assert runner.call_args.kwargs["timeout"] == 2.0
+
+
+def _settings(tmp_path: Path) -> Settings:
+    """Create isolated settings with explicit bots and models for status routes."""
+    return Settings(
+        host="127.0.0.1",
+        port=8650,
+        state_dir=tmp_path / "state",
+        bots_dir=tmp_path / "bots",
+        bots=_BOTS,
+        models=_status_models(),
+    )
+
+
+def _five_statuses() -> list[BotStatus]:
+    """Return five deterministic registry statuses for response assertions."""
+    return [
+        BotStatus(name="bot-planner", state="running", tasks=2),
+        BotStatus(name="bot-coder", state="running", tasks=1),
+        BotStatus(name="bot-reviewer", state="stopped", tasks=None),
+        BotStatus(name="bot-admin", state="unresponsive", tasks=None),
+        BotStatus(name="bot-assistant", state="running", tasks=0),
+    ]
+
+
+def _expected_status() -> dict[str, object]:
+    """Return the exact public payload expected from the deterministic doubles."""
+    return {
+        "mode": "first",
+        "services": {"first.service": "active", "second.service": "inactive"},
+        "models": [{"id": "first", "label": "first"}, {"id": "second", "label": "second"}],
+        "bots": [
+            {"name": "bot-planner", "state": "running", "tasks": 2, "label": "bot-planner"},
+            {"name": "bot-coder", "state": "running", "tasks": 1, "label": "bot-coder"},
+            {"name": "bot-reviewer", "state": "stopped", "tasks": None, "label": "bot-reviewer"},
+            {"name": "bot-admin", "state": "unresponsive", "tasks": None, "label": "bot-admin"},
+            {"name": "bot-assistant", "state": "running", "tasks": 0, "label": "bot-assistant"},
+        ],
+        "queue_held": True,
+        "group_running": True,
+        "approvals": True,
+    }
+
+
+def _route_client(settings: Settings, registry: Mock, runner: Mock) -> TestClient:
+    """Build a test client with only the status router and injected doubles."""
+    app = FastAPI()
+    app.include_router(create_router(settings, registry, runner))
+    return TestClient(app)
+
+
+def test_status_route_with_no_models_returns_empty_collections(tmp_path: Path) -> None:
+    """An explicitly empty model list still returns a complete status response."""
+    settings = replace(_settings(tmp_path), models=())
+    registry = Mock(statuses=Mock(return_value=[]))
+    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=1, stdout=""))
+
+    with _route_client(settings, registry, runner) as client:
+        response = client.get("/v1/status")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "mode": "mixed",
+        "services": {},
+        "models": [],
+        "bots": [],
+        "queue_held": False,
+        "group_running": False,
+        "approvals": True,
+    }
+    assert runner.call_count == 1
+
+
+def test_status_route_with_approvals_disabled_skips_queue_checks(tmp_path: Path) -> None:
+    """Disabled approvals hide queue state without invoking pgrep."""
+    settings = replace(_settings(tmp_path), models=(), approvals=False)
+    settings.bots_dir.mkdir()
+    (settings.bots_dir / "planner-dispatch.hold").touch()
+    registry = Mock(statuses=Mock(return_value=[]))
+    runner = Mock()
+
+    with _route_client(settings, registry, runner) as client:
+        response = client.get("/v1/status")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "mode": "mixed",
+        "services": {},
+        "models": [],
+        "bots": [],
+        "queue_held": False,
+        "group_running": None,
+        "approvals": False,
+    }
+    runner.assert_not_called()
+
+
+def test_status_route_uses_configured_labels_without_commands(tmp_path: Path) -> None:
+    """Configured model and bot labels are public while command vectors stay private."""
+    model = replace(_model("custom", "custom.service", running=("bot-coder",)), label="Custom label")
+    settings = replace(_settings(tmp_path), bots=(BotConfig("bot-coder", 8642, "Coder label"),), models=(model,))
+    registry = Mock()
+    registry.statuses.return_value = [
+        BotStatus(name="bot-coder", state="running", tasks=1),
+        BotStatus(name="other", state="stopped", tasks=None),
+    ]
+    runner = Mock(
+        side_effect=[
+            subprocess.CompletedProcess(args=[], returncode=0, stdout="active\n"),
+            subprocess.CompletedProcess(args=[], returncode=1, stdout=""),
+        ]
+    )
+
+    with _route_client(settings, registry, runner) as client:
+        response = client.get("/v1/status")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["mode"] == "custom"
+    assert payload["models"] == [{"id": "custom", "label": "Custom label"}]
+    assert payload["bots"] == [
+        {"name": "bot-coder", "state": "running", "tasks": 1, "label": "Coder label"},
+        {"name": "other", "state": "stopped", "tasks": None, "label": "other"},
+    ]
+
+
+def test_status_route_returns_the_exact_public_shape(tmp_path: Path) -> None:
+    """The status endpoint serializes all five bots and every status component."""
+    settings = _settings(tmp_path)
+    settings.bots_dir.mkdir()
+    (settings.bots_dir / "planner-dispatch.hold").touch()
+    registry = Mock()
+    registry.statuses.return_value = _five_statuses()
+    runner = Mock(
+        side_effect=[
+            subprocess.CompletedProcess(args=[], returncode=0, stdout="active\n"),
+            subprocess.CompletedProcess(args=[], returncode=3, stdout="inactive\n"),
+            subprocess.CompletedProcess(args=[], returncode=0, stdout=""),
+        ]
+    )
+
+    with _route_client(settings, registry, runner) as client:
+        response = client.get("/v1/status")
+
+    assert response.status_code == 200
+    assert response.json() == _expected_status()
+    registry.statuses.assert_called_once_with()
+
+
+def test_status_route_turns_state_oserror_into_internal_error(tmp_path: Path) -> None:
+    """A state I/O failure has a safe JSON error without exception details."""
+    settings = _settings(tmp_path)
+    registry = Mock()
+    registry.statuses.side_effect = OSError("private state detail")
+
+    with _route_client(settings, registry, Mock()) as client:
+        response = client.get("/v1/status")
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "internal error"}
+
+
+def _public_key(private_key: ec.EllipticCurvePrivateKey) -> str:
+    """Encode a test private key's public key in the server's DER format."""
+    der_key = private_key.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+    return base64.b64encode(der_key).decode("ascii")
+
+
+def _signed_status_headers(
+    private_key: ec.EllipticCurvePrivateKey,
+    device_id: str,
+    path: str = "/v1/status",
+    method: str = "GET",
+    nonce: str = "status-nonce-0001",
+) -> dict[str, str]:
+    """Sign one empty-body request for the requested route."""
+    timestamp = int(time.time())
+    signed_text = canonical_request(method, path, timestamp, nonce, b"")
+    signature = private_key.sign(signed_text, ec.ECDSA(hashes.SHA256()))
+    return {
+        DEVICE_HEADER: device_id,
+        KEY_HEADER: "approval" if method == "POST" else "device",
+        TIME_HEADER: str(timestamp),
+        NONCE_HEADER: nonce,
+        SIGNATURE_HEADER: base64.b64encode(signature).decode("ascii"),
+    }
+
+
+def _status_runner() -> Mock:
+    """Return deterministic service and pgrep results for the application route."""
+    return Mock(
+        side_effect=[
+            subprocess.CompletedProcess(args=[], returncode=0, stdout="active\n"),
+            subprocess.CompletedProcess(args=[], returncode=3, stdout="inactive\n"),
+            subprocess.CompletedProcess(args=[], returncode=0, stdout=""),
+        ]
+    )
+
+
+def test_signed_status_request_returns_the_exact_response(tmp_path: Path) -> None:
+    """The composed application authenticates GET /v1/status and returns five bots."""
+    settings = _settings(tmp_path)
+    settings.bots_dir.mkdir()
+    (settings.bots_dir / "planner-dispatch.hold").touch()
+    device_private = ec.generate_private_key(ec.SECP256R1())
+    approval_private = ec.generate_private_key(ec.SECP256R1())
+    device_id = "status-phone"
+    save_phone(
+        settings.state_dir,
+        Phone(
+            device_id=device_id,
+            device_key=_public_key(device_private),
+            approval_key=_public_key(approval_private),
+            name="Status phone",
+        ),
+    )
+    runner = _status_runner()
+
+    with (
+        patch("homebotmanager.bots.BotRegistry.statuses", return_value=_five_statuses()),
+        patch("subprocess.run", new=runner),
+    ):
+        with TestClient(create_app(settings)) as client:
+            response = client.get("/v1/status", headers=_signed_status_headers(device_private, device_id))
+
+    assert response.status_code == 200
+    assert response.json() == _expected_status()
+
+
+def test_disabled_approvals_routes_are_404_after_signature(tmp_path: Path) -> None:
+    """Disabling approvals removes both routes, not signature verification."""
+    settings = replace(_settings(tmp_path), approvals=False)
+    device_private = ec.generate_private_key(ec.SECP256R1())
+    approval_private = ec.generate_private_key(ec.SECP256R1())
+    device_id = "status-phone"
+    save_phone(
+        settings.state_dir,
+        Phone(
+            device_id=device_id,
+            device_key=_public_key(device_private),
+            approval_key=_public_key(approval_private),
+            name="Status phone",
+        ),
+    )
+
+    with TestClient(create_app(settings)) as client:
+        signed_response = client.get(
+            "/v1/approvals",
+            headers=_signed_status_headers(device_private, device_id, "/v1/approvals"),
+        )
+        decision_response = client.post(
+            "/v1/approvals/20261228-120000",
+            headers=_signed_status_headers(
+                approval_private,
+                device_id,
+                "/v1/approvals/20261228-120000",
+                method="POST",
+                nonce="approvals-decision-nonce-0001",
+            ),
+        )
+        unsigned_response = client.get("/v1/approvals")
+
+    assert signed_response.status_code == 404
+    assert decision_response.status_code == 404
+    assert unsigned_response.status_code == 401
+    assert unsigned_response.json() == {"detail": "unauthorized"}
+
+
+def test_status_request_without_signature_is_unauthorized(tmp_path: Path) -> None:
+    """The new route remains behind the existing global signature middleware."""
+    runner = Mock()
+    with (
+        patch("homebotmanager.bots.BotRegistry.statuses") as statuses,
+        patch("subprocess.run", new=runner),
+    ):
+        with TestClient(create_app(_settings(tmp_path))) as client:
+            response = client.get("/v1/status")
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "unauthorized"}
+    statuses.assert_not_called()
+    runner.assert_not_called()

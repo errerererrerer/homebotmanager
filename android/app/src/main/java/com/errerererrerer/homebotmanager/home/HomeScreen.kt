@@ -1,0 +1,321 @@
+package com.errerererrerer.homebotmanager.home
+
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.errerererrerer.homebotmanager.AppContainer
+import com.errerererrerer.homebotmanager.R
+import com.errerererrerer.homebotmanager.approvals.ApprovalsScreen
+import com.errerererrerer.homebotmanager.chat.ChatScreen
+import com.errerererrerer.homebotmanager.chat.chatViewModel
+import com.errerererrerer.homebotmanager.mode.ModeCard
+import com.errerererrerer.homebotmanager.mode.ModeState
+import com.errerererrerer.homebotmanager.mode.ModeViewModel
+import com.errerererrerer.homebotmanager.notices.NoticeCard
+import com.errerererrerer.homebotmanager.notices.NoticeService
+import com.errerererrerer.homebotmanager.notices.NoticeTarget
+import com.errerererrerer.homebotmanager.pairing.Pairing
+import com.errerererrerer.homebotmanager.security.ApprovalPrompt
+import com.errerererrerer.homebotmanager.status.BotEntry
+import com.errerererrerer.homebotmanager.status.StatusScreen
+import com.errerererrerer.homebotmanager.status.StatusState
+import com.errerererrerer.homebotmanager.status.StatusViewModel
+import com.errerererrerer.homebotmanager.usage.UsageScreen
+import com.errerererrerer.homebotmanager.usage.UsageViewModel
+
+@Composable
+fun HomeScreen(
+    pairing: Pairing,
+    container: AppContainer,
+    activity: FragmentActivity,
+    onUnpair: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val statusViewModel: StatusViewModel = viewModel(key = pairing.deviceId) {
+        StatusViewModel(container.botListStore) { container.signedClient(pairing).get("/v1/status") }
+    }
+    val bots by statusViewModel.bots.collectAsStateWithLifecycle()
+    val statusState by statusViewModel.state.collectAsStateWithLifecycle()
+    val noticeTarget by container.noticeTarget.collectAsStateWithLifecycle()
+    val usageViewModel: UsageViewModel = viewModel(key = "usage_${pairing.deviceId}") {
+        UsageViewModel { container.signedClient(pairing).get("/v1/usage") }
+    }
+    val modeViewModel: ModeViewModel = viewModel(key = "mode_${pairing.deviceId}") {
+        ModeViewModel(container.signedClient(pairing))
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // The activity ViewModelStore keeps one model for each device and bot key.
+    val unreadByBot = bots.map { bot ->
+        key(bot.name) {
+            val botViewModel = chatViewModel(pairing, bot.name, container)
+            val unread by botViewModel.unread.collectAsStateWithLifecycle(initialValue = 0)
+            LaunchedEffect(lifecycleOwner, botViewModel) {
+                lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    botViewModel.watchRemote(15_000)
+                }
+            }
+            bot.name to unread
+        }
+    }.toMap()
+    val totalUnread = unreadByBot.values.sum()
+    val modeState by modeViewModel.state.collectAsStateWithLifecycle()
+    val showUnpairDialog = remember { mutableStateOf(false) }
+    val showModeDialog = remember { mutableStateOf(false) }
+    val requestedMode = rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedTab = rememberSaveable { mutableStateOf(HomeTab.STATUS) }
+    val approvalsEnabled = statusState.status?.approvals ?: true
+    val displayedTab = if (!approvalsEnabled && selectedTab.value == HomeTab.APPROVALS) {
+        HomeTab.STATUS
+    } else {
+        selectedTab.value
+    }
+    LaunchedEffect(approvalsEnabled, selectedTab.value) {
+        if (!approvalsEnabled && selectedTab.value == HomeTab.APPROVALS) {
+            selectedTab.value = HomeTab.STATUS
+        }
+    }
+    LaunchedEffect(pairing.deviceId, container.noticeStore, activity) {
+        if (container.noticeStore.enabled()) {
+            NoticeService.start(activity)
+        }
+    }
+    LaunchedEffect(noticeTarget) {
+        when (val target = noticeTarget) {
+            is NoticeTarget.Approvals -> {
+                selectedTab.value = HomeTab.APPROVALS
+                container.noticeTarget.value = null
+            }
+            is NoticeTarget.Chat -> {
+                selectedTab.value = HomeTab.CHAT
+            }
+            null -> Unit
+        }
+    }
+    val chatSaveableStateHolder = rememberSaveableStateHolder()
+    val usageScrollState = rememberScrollState()
+    val approvalPrompt = remember(activity) { ApprovalPrompt(activity) }
+    val unlockTitle = stringResource(R.string.mode_unlock_title)
+
+    LaunchedEffect(modeState) {
+        if (modeState is ModeState.Done) {
+            statusViewModel.refresh()
+        }
+    }
+
+    val watchStatus = displayedTab == HomeTab.STATUS ||
+        displayedTab == HomeTab.CHAT || statusState.status == null
+    val watchUsage = selectedTab.value == HomeTab.USAGE
+
+    LaunchedEffect(lifecycleOwner, statusViewModel, watchStatus) {
+        if (watchStatus) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                statusViewModel.watch()
+            }
+        }
+    }
+
+    LaunchedEffect(lifecycleOwner, usageViewModel, watchUsage) {
+        if (watchUsage) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                usageViewModel.watch()
+            }
+        }
+    }
+
+    HomeContent(
+        modifier = modifier,
+        pairing = pairing,
+        container = container,
+        activity = activity,
+        statusViewModel = statusViewModel,
+        usageViewModel = usageViewModel,
+        modeViewModel = modeViewModel,
+        bots = bots,
+        statusState = statusState,
+        unreadByBot = unreadByBot,
+        totalUnread = totalUnread,
+        modeState = modeState,
+        requestedMode = requestedMode,
+        showModeDialog = showModeDialog,
+        showUnpairDialog = showUnpairDialog,
+        selectedTab = selectedTab,
+        noticeTarget = noticeTarget,
+        displayedTab = displayedTab,
+        approvalsEnabled = approvalsEnabled,
+        onUnpair = onUnpair,
+        chatSaveableStateHolder = chatSaveableStateHolder,
+        usageScrollState = usageScrollState
+    )
+
+    HomeDialogs(
+        showModeDialog = showModeDialog,
+        requestedMode = requestedMode,
+        modeViewModel = modeViewModel,
+        approvalPrompt = approvalPrompt,
+        unlockTitle = unlockTitle,
+        showUnpairDialog = showUnpairDialog,
+        onUnpair = onUnpair
+    )
+}
+
+@Composable
+private fun HomeContent(
+    modifier: Modifier,
+    pairing: Pairing,
+    container: AppContainer,
+    activity: FragmentActivity,
+    statusViewModel: StatusViewModel,
+    usageViewModel: UsageViewModel,
+    modeViewModel: ModeViewModel,
+    bots: List<BotEntry>,
+    statusState: StatusState,
+    unreadByBot: Map<String, Int>,
+    totalUnread: Int,
+    modeState: ModeState,
+    requestedMode: MutableState<String?>,
+    showModeDialog: MutableState<Boolean>,
+    showUnpairDialog: MutableState<Boolean>,
+    selectedTab: MutableState<HomeTab>,
+    noticeTarget: NoticeTarget?,
+    displayedTab: HomeTab,
+    approvalsEnabled: Boolean,
+    onUnpair: () -> Unit,
+    chatSaveableStateHolder: SaveableStateHolder,
+    usageScrollState: ScrollState
+) {
+    Column(modifier = modifier.fillMaxSize()) {
+        if (displayedTab == HomeTab.STATUS) {
+            StatusScreen(
+                viewModel = statusViewModel,
+                onPairAgain = onUnpair,
+                modeCard = { currentMode, models ->
+                    ModeCard(
+                        state = modeState,
+                        currentMode = currentMode,
+                        models = models,
+                        targetMode = requestedMode.value,
+                        onSwitch = { mode ->
+                            requestedMode.value = mode
+                            showModeDialog.value = true
+                        },
+                        onDismiss = modeViewModel::dismiss,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                modifier = Modifier.weight(1f)
+            )
+            NoticeCard(
+                store = container.noticeStore,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                onClick = { showUnpairDialog.value = true },
+                modifier = Modifier.fillMaxWidth().padding(16.dp)
+            ) {
+                Text(text = stringResource(R.string.unpair))
+            }
+        } else if (displayedTab == HomeTab.CHAT) {
+            chatSaveableStateHolder.SaveableStateProvider(key = pairing.deviceId) {
+                ChatScreen(
+                    pairing = pairing,
+                    container = container,
+                    bots = bots,
+                    groupRunning = if (statusState.status?.approvals == false) {
+                        null
+                    } else {
+                        statusState.status?.groupRunning
+                    },
+                    unreadByBot = unreadByBot,
+                    requestedBot = (noticeTarget as? NoticeTarget.Chat)?.bot,
+                    onRequestHandled = { container.noticeTarget.value = null },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else if (displayedTab == HomeTab.USAGE) {
+            UsageScreen(
+                viewModel = usageViewModel,
+                onPairAgain = onUnpair,
+                scrollState = usageScrollState,
+                botLabels = bots.associate { it.name to it.label },
+                modifier = Modifier.weight(1f)
+            )
+        } else if (displayedTab == HomeTab.APPROVALS && approvalsEnabled) {
+            ApprovalsScreen(
+                pairing = pairing,
+                container = container,
+                activity = activity,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        HomeNavigationBar(
+            selected = displayedTab,
+            approvalsEnabled = approvalsEnabled,
+            totalUnread = totalUnread,
+            onSelect = { selectedTab.value = it }
+        )
+    }
+}
+
+@Composable
+private fun HomeDialogs(
+    showModeDialog: MutableState<Boolean>,
+    requestedMode: MutableState<String?>,
+    modeViewModel: ModeViewModel,
+    approvalPrompt: ApprovalPrompt,
+    unlockTitle: String,
+    showUnpairDialog: MutableState<Boolean>,
+    onUnpair: () -> Unit
+) {
+    val mode = requestedMode.value
+    if (showModeDialog.value && mode != null) {
+        ConfirmDialog(
+            title = R.string.mode_confirm_title,
+            message = R.string.mode_confirm_message,
+            confirm = R.string.mode_confirm,
+            onConfirm = {
+                showModeDialog.value = false
+                modeViewModel.switchTo(mode) { signature ->
+                    approvalPrompt.unlock(signature, unlockTitle)
+                }
+            },
+            onDismiss = { showModeDialog.value = false }
+        )
+    }
+
+    if (showUnpairDialog.value) {
+        ConfirmDialog(
+            title = R.string.unpair_dialog_title,
+            message = R.string.unpair_dialog_message,
+            confirm = R.string.unpair_confirm,
+            onConfirm = {
+                showUnpairDialog.value = false
+                onUnpair()
+            },
+            onDismiss = { showUnpairDialog.value = false }
+        )
+    }
+}

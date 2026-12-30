@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "homebotmanager"
+version = "0.1.0"
+description = "Local gateway between the Android app and the bots on one PC"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE.md"]
+dependencies = [
+    "cryptography",
+    "fastapi",
+    "uvicorn",
+]
+
+[project.optional-dependencies]
+dev = [
+    "black",
+    "httpx",
+    "pylint",
+    "pytest",
+    "pytest-cov",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["homebotmanager*"]
+
+[tool.black]
+line-length = 120
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.pylint.messages_control]
+# Pytest fixtures are used by their own name.
+disable = [
+    "redefined-outer-name",
+]
+
+[tool.pylint.format]
+max-line-length = 120
+
+[tool.pylint.master]
+fail-under = 10.0

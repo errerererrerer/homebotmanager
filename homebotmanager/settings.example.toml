@@ -1,0 +1,32 @@
+# Required server and directory settings.
+host = "127.0.0.1"
+port = 8650
+bots_dir = "/absolute/path/to/bots"
+state_dir = "/absolute/path/to/state"
+
+# Optional message prefixes and approval queue control.
+note_prefix = ""
+note_aside = ""
+approvals = false
+# Optional local model server address, for example http://127.0.0.1:8090, used to show tokens per second.
+model_url = ""
+
+# Bot endpoints and their display labels.
+[[bots]]
+name = "bot-one"
+port = 8642
+label = "Bot one"
+
+[[bots]]
+name = "bot-two"
+port = 8643
+label = "Bot two"
+
+# The first model command item must be an executable absolute path.
+[[models]]
+id = "example"
+label = "Example model"
+service = "example-server"
+command = ["/absolute/path/to/example-model.sh", "example"]
+running_bots = ["bot-one"]
+stopped_bots = ["bot-two"]

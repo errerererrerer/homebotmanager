@@ -1,0 +1,222 @@
+"""Asynchronous bot chat jobs with per-pair exclusion and safe results."""
+
+import secrets
+import threading
+from collections.abc import Callable, Collection
+from dataclasses import dataclass, field
+from functools import partial
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from .config import DEFAULT_BOTS
+from .bot_client import BotError, BotReply
+from .audit import AuditWriter
+from .conversations import (
+    forget_message_job,
+    load_conversation,
+    load_message_job,
+    save_conversation,
+    save_message_job,
+)
+from .jobs import JobFailure, JobManager, _WorkerFailureContext
+from .security import DEVICE_HEADER
+
+
+@dataclass(frozen=True)
+class FinishedChat:
+    """One finished phone conversation, with no text for a failed answer."""
+
+    job_id: str
+    text: str | None
+
+
+@dataclass
+class _ChatServiceState:
+    """Mutable busy markers and the five newest starts for each phone-bot pair."""
+
+    busy: set[tuple[str, str]] = field(default_factory=set)
+    recent_starts: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+
+
+class ChatRequest(BaseModel):
+    """Validate message boundaries, replay protection and conversation state."""
+
+    message: str = Field(min_length=1, max_length=8000)
+    new_conversation: bool = False
+    message_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+
+
+class ChatService:
+    """Coordinate owned chat workers and their phone-bot busy markers."""
+
+    def __init__(
+        self,
+        jobs: JobManager,
+        ask: Callable[[str, str, str | None], BotReply],
+        state_dir: Path,
+        audit: AuditWriter | None = None,
+        bots: Collection[str] = tuple(bot.name for bot in DEFAULT_BOTS),
+    ) -> None:
+        """Store injected dependencies and initialize per-pair busy state."""
+        self._jobs = jobs
+        self._ask = ask
+        self._state_dir = state_dir
+        self._audit = audit
+        self._allowed_bots = frozenset(bots)
+        self._lock = threading.Lock()
+        self._state = _ChatServiceState()
+
+    def _release(self, pair: tuple[str, str]) -> None:
+        """Release one phone-bot marker while holding the service lock."""
+        with self._lock:
+            self._state.busy.discard(pair)
+
+    def _read_message_job(self, device_id: str, bot: str, message_id: str) -> str | None:
+        """Load a saved job ID and map storage failures to a safe response."""
+        try:
+            return load_message_job(self._state_dir, device_id, bot, message_id)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail="internal error") from exc
+
+    def _write_message_job(self, device_id: str, bot: str, message_id: str, job_id: str) -> None:
+        """Save a message-job mapping and map storage failures to a safe response."""
+        try:
+            save_message_job(self._state_dir, device_id, bot, message_id, job_id)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail="internal error") from exc
+
+    def _forget_message_job(self, device_id: str, bot: str, message_id: str) -> None:
+        """Best-effort mapping cleanup must not replace the original failure."""
+        with _WorkerFailureContext():
+            forget_message_job(self._state_dir, device_id, bot, message_id)
+
+    def _cleanup_failed_start(self, pair: tuple[str, str], message_saved: bool, message_id: str | None) -> None:
+        """Clean up a failed submission and always release its pair."""
+        try:
+            if message_saved and message_id is not None:
+                self._forget_message_job(pair[0], pair[1], message_id)
+        finally:
+            self._release(pair)
+
+    def _run(self, device_id: str, bot: str, payload: ChatRequest) -> dict[str, object]:
+        """Run one conversation and always release its phone-bot marker."""
+        pair = (device_id, bot)
+        try:
+            try:
+                session_id = None if payload.new_conversation else load_conversation(self._state_dir, device_id, bot)
+                reply = self._ask(bot, payload.message, session_id)
+                save_conversation(self._state_dir, device_id, bot, reply.session_id)
+            except BotError as exc:
+                failure = JobFailure(exc.code)
+            except OSError:
+                failure = JobFailure("internal error")
+            else:
+                return {"text": reply.text}
+            raise failure
+        finally:
+            self._release(pair)
+
+    def start(self, device_id: str, bot: str, payload: ChatRequest) -> str:
+        """Validate a chat request and submit one exclusively owned worker."""
+        if bot not in self._allowed_bots:
+            raise HTTPException(status_code=404, detail="unknown bot")
+        pair = (device_id, bot)
+        message_id = payload.message_id
+        with self._lock:
+            if message_id is not None:
+                saved_job_id = self._read_message_job(device_id, bot, message_id)
+                if saved_job_id is not None:
+                    return saved_job_id
+            if pair in self._state.busy:
+                raise HTTPException(status_code=409, detail="bot is busy")
+            self._state.busy.add(pair)
+        submitted = False
+        message_saved = False
+        try:
+            if self._audit is not None:
+                self._audit(device_id, "chat", bot, "requested")
+            worker = partial(self._run, device_id, bot, payload)
+            owner = f"{device_id}/{bot}"
+            if message_id is None:
+                job_id = self._jobs.submit(owner, worker)
+            else:
+                job_id = secrets.token_hex(16)
+                self._write_message_job(device_id, bot, message_id, job_id)
+                message_saved = True
+                job_id = self._jobs.submit(owner, worker, job_id)
+            submitted = True
+            with self._lock:
+                starts = self._state.recent_starts.setdefault(pair, [])
+                starts.append(job_id)
+                if len(starts) > 5:
+                    starts.pop(0)
+            return job_id
+        finally:
+            if not submitted:
+                self._cleanup_failed_start(pair, message_saved, message_id)
+
+    def result(self, device_id: str, bot: str, job_id: str) -> dict[str, object] | None:
+        """Return only the public status and safe fields owned by this pair."""
+        job = self._jobs.get(f"{device_id}/{bot}", job_id)
+        if job is None:
+            return None
+        if job.status in ("waiting", "running"):
+            return {"status": "waiting"}
+        if job.status == "done":
+            text = job.result.get("text") if job.result is not None else None
+            return {"status": "done", "text": text}
+        detail = job.detail if job.detail is not None else "internal error"
+        return {"status": "failed", "detail": detail}
+
+    def finished(self, device_id: str) -> dict[str, list[FinishedChat]]:
+        """Return this phone's finished conversations from its five newest starts per bot."""
+        with self._lock:
+            snapshots = {
+                (device, bot): list(job_ids)
+                for (device, bot), job_ids in self._state.recent_starts.items()
+                if device == device_id
+            }
+        result: dict[str, list[FinishedChat]] = {}
+        for bot in sorted(self._allowed_bots):
+            job_ids = snapshots.get((device_id, bot))
+            if job_ids is None:
+                continue
+            conversations: list[FinishedChat] = []
+            for job_id in job_ids:
+                job = self._jobs.get(f"{device_id}/{bot}", job_id)
+                if job is None:
+                    continue
+                if job.status == "done":
+                    text = job.result.get("text") if job.result is not None else None
+                    conversations.append(FinishedChat(job_id, text if isinstance(text, str) else None))
+                elif job.status == "failed":
+                    conversations.append(FinishedChat(job_id, None))
+            if conversations:
+                result[bot] = conversations
+        return result
+
+
+def create_router(service: ChatService) -> APIRouter:
+    """Create chat endpoints with dependencies supplied by the service."""
+    router = APIRouter()
+
+    @router.post("/v1/chat/{bot}", status_code=202)
+    def post_chat(bot: str, payload: ChatRequest, request: Request) -> dict[str, str]:
+        """Start one chat job or map a pre-response I/O error to a safe 500."""
+        try:
+            job_id = service.start(request.headers[DEVICE_HEADER], bot, payload)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail="internal error") from exc
+        return {"job_id": job_id}
+
+    @router.get("/v1/chat/{bot}/{job_id}")
+    def get_chat(bot: str, job_id: str, request: Request) -> dict[str, object]:
+        """Return one owned result or the generic not-found response."""
+        result = service.result(request.headers[DEVICE_HEADER], bot, job_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="not found")
+        return result
+
+    return router

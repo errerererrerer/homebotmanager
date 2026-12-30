@@ -1,0 +1,170 @@
+# HomeBotManager
+
+HomeBotManager connects an Android phone to Hermes Agent bots running on one PC; the repository contains the Python server in `homebotmanager/` and the Android app in `android/`. It provides signed remote control, status, conversations and approval workflows.
+
+## Prerequisites
+
+- Linux with systemd.
+- Python 3.12 or newer.
+- Tailscale installed and enabled on both the PC and the phone.
+- Hermes Agent bots with API enabled: `API_SERVER_ENABLED`, `API_SERVER_KEY` and `API_SERVER_PORT` in `<name>.env`, with bot data in the adjacent `<name>` directory containing `state.db`.
+- An Android 9 or newer phone.
+
+## Quick start
+
+Replace `/absolute/path/to/bots` with the absolute bot directory. Install JDK 21 and Android SDK 37 before the APK commands and set `ANDROID_HOME` as described below.
+
+```console
+git clone https://github.com/errerererrerer/homebotmanager.git
+cd homebotmanager
+./install.sh /absolute/path/to/bots
+(cd android && ./gradlew assembleDebug)
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+.venv/bin/python -m homebotmanager pair --config ~/.config/homebotmanager/homebotmanager.toml
+```
+
+`install.sh` installs or updates the server and preserves existing settings when run again. Tailscale setup may require `sudo`. On the phone, allow installation from the computer; USB debugging must be enabled for `adb`.
+
+When `install.sh` offers to pair a phone, answer `n` until the app is installed. The last command prints a one-time code: enter it in the app together with the address printed by `check`. If the server must keep running without a login, also run `loginctl enable-linger`.
+
+## Manual installation
+
+Use these separate commands when you do not want to run `install.sh`. Then build, install and pair the app as in Quick start.
+
+```console
+python3 -m venv .venv
+.venv/bin/pip install .
+.venv/bin/python -m homebotmanager init --bots-dir /absolute/path/to/bots
+.venv/bin/python -m homebotmanager check --config ~/.config/homebotmanager/homebotmanager.toml
+.venv/bin/python -m homebotmanager service --config ~/.config/homebotmanager/homebotmanager.toml
+systemctl --user daemon-reload
+systemctl --user enable --now homebotmanager
+systemctl --user restart homebotmanager
+tailscale serve --bg --tcp 8650 tcp://127.0.0.1:8650
+```
+
+## Security notes
+
+The server listens only on `127.0.0.1` and is available to devices on the user's Tailscale network.
+A paired, unlocked phone can write to bots without a fingerprint.
+Approvals and model changes require a fingerprint or screen lock.
+A lost phone can be disconnected with the `revoke` command.
+
+## Network access
+
+The server listens only on `127.0.0.1:8650`. Enter `http://<pc-name>.<tailnet>.ts.net:8650` in the app. Never expose the port to the internet or the local network, and do not use `tailscale funnel`.
+
+## Server configuration
+
+To use the full example, copy `homebotmanager/settings.example.toml` to `~/.config/homebotmanager/homebotmanager.toml` outside the repository and replace the placeholder directories with absolute paths. The `init` command creates a configuration automatically. Except for `init`, PC commands require `--config`; the server has no default configuration path.
+
+Missing required fields, invalid values or types, missing files, and relative paths are rejected with a configuration error.
+
+| Field | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `host` | Yes | None | Must be `127.0.0.1`. |
+| `port` | Yes | None | Server TCP port from 1024 to 65535; it must differ from every bot port. |
+| `bots_dir` | Yes | None | Absolute directory containing bot env files, bot data and planner files. |
+| `state_dir` | Yes | None | Absolute private directory for server state. |
+| `note_prefix` | No | `""` | Prefix for script messages entered into bot conversations. |
+| `note_aside` | No | `""` | Prefix for asides visible only to the bot. |
+| `approvals` | No | `true` | Enables approval queue status and routes; `false` hides them. |
+| `model_url` | No | `""` | Optional local model server address, for example `http://127.0.0.1:8090`, used to show tokens per second. |
+| `bots` | No | Built-in five bots | Array of `[[bots]]` tables; omission uses the built-in defaults. |
+| `models` | No | None | Array of `[[models]]` tables; omission disables model switching. |
+| `[[bots]].name` | Yes | None | Unique bot name matching the validated name rules. |
+| `[[bots]].port` | Yes | None | Unique bot API port. |
+| `[[bots]].label` | No | `name` | Display label for the bot. |
+| `[[models]].id` | Yes | None | Unique model ID; `mixed` is reserved. |
+| `[[models]].label` | No | `id` | Display label for the model. |
+| `[[models]].service` | Yes | None | systemd user service name queried for model state. |
+| `[[models]].command` | Yes | None | Argument vector without a shell; its first item must be an absolute executable path. |
+| `[[models]].running_bots` | No | `[]` | Bots that must be running for this model. |
+| `[[models]].stopped_bots` | No | `[]` | Bots that must be stopped for this model. |
+
+Omitting `bots` uses the built-in defaults. Omitting `models` or using `models = []` disables model switching, and `approvals = false` hides the approval queue and its app controls.
+
+## Approval queue builder guide
+
+For people who want to build the planner queue, the server reads only validated waiting orders and does not start orders itself. An order uses `<bots_dir>/bot-planner/queue/<id>.json` and `<id>.status`; the ID contains eight digits, a hyphen and six digits. The JSON object names a plan and one to ten group IDs:
+
+```json
+{
+  "plan": "plan-example.md",
+  "groups": ["1", "4a"]
+}
+```
+
+The adjacent status file must start with `waiting: approval`:
+
+```text
+waiting: approval
+```
+
+The referenced plan is stored in `<bots_dir>/bot-planner/plans/`, and its name must match `plan-[a-z0-9-]+.md`. Group headers use `##`, `###` or `####`, a word, whitespace and a group ID of one to eight letters or digits. A title may follow `-`, `—`, `–` or `:`. The first non-empty line after a header must be `**Label:** description`; it becomes the summary. Every requested group ID must have exactly one header:
+
+```markdown
+## Group 1 — First group
+**Goal:** first description
+## Group 4a — Second group
+**Purpose:** second description
+```
+
+Create `<bots_dir>/planner-dispatch.hold` to hold the dispatcher queue. Its existence is reported as `queue_held` in `/v1/status` when approvals are enabled; `/v1/status` also reports `group_running`. Use `.venv/bin/python -m homebotmanager decision <id> --config ~/.config/homebotmanager/homebotmanager.toml` to read a verified saved decision. The first valid decision counts, and the command never starts an order.
+
+## Running the server
+
+For a foreground server, run `.venv/bin/python -m homebotmanager serve --config ~/.config/homebotmanager/homebotmanager.toml`.
+
+## Building and installing the Android app
+
+Install JDK 21 and Android SDK 37 and set `ANDROID_HOME` to the Android SDK directory. The Quick start Gradle command builds the debug APK; `adb install -r android/app/build/outputs/apk/debug/app-debug.apk` installs the APK. Updates require the same signing key. Keep the debug key from `~/.android/debug.keystore` and never publish it.
+
+## Pairing a phone
+
+Run `.venv/bin/python -m homebotmanager pair --config ~/.config/homebotmanager/homebotmanager.toml` to create a one-time code, then enter the PC address and code in the app. The app sends `POST /v1/pair` with `code`, `name`, `device_key`, and `approval_key`. The server stores two distinct public P-256 keys and returns `device_id`.
+
+The code is valid for five minutes and one use. Five failed attempts invalidate it. Private keys never leave Android Keystore.
+
+## Revoking a phone
+
+Use Unpair phone in Status or run `.venv/bin/python -m homebotmanager revoke <id> --config ~/.config/homebotmanager/homebotmanager.toml` to disconnect a phone. Revocation removes its registration, nonces, and saved conversations.
+
+## HTTP endpoints
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/v1/pair` | Pair a phone with a one-time code and public keys. |
+| `GET` | `/v1/status` | Read the model, services, bots, queue, and dispatcher state. |
+| `GET` | `/v1/usage` | Read token totals for today, the last 7 days and the last 30 days, plus CPU, memory, GPU, CPU temperature and optional whole-computer power usage. |
+| `POST` | `/v1/mode` | Start an asynchronous switch to a configured model ID. |
+| `GET` | `/v1/mode/{job_id}` | Read model-switch progress and result. |
+| `POST` | `/v1/chat/{bot}` | Start an asynchronous conversation with a bot. The optional `message_id` (32 lowercase hexadecimal characters) prevents duplicate sending. |
+| `GET` | `/v1/chat/{bot}/{job_id}` | Read conversation progress, text, or failure detail. |
+| `GET` | `/v1/messages/{bot}` | Read Telegram messages with optional `after` and `limit` pagination. |
+| `GET` | `/v1/approvals` | List orders waiting for approval. |
+| `POST` | `/v1/approvals/{id}` | Save an `approve` or `reject` decision; the server does not run the order. |
+| `POST` | `/v1/notices` | Wait for phone chat and order notices with a resumable cursor. |
+
+`/v1/notices` accepts `seen` (`null` or an object with bounded `chats` and `orders` maps) and `wait` (0-110 seconds, default 0). It returns the next `seen` cursor and notices of five kinds: `reply`, `reply_failed`, `order_waiting`, `order_finished`, and `order_lost`.
+
+`/v1/usage` also returns `plug` for the whole-computer power measurement. When another program on the PC writes the latest reading from a plug to `<state_dir>/plug.json`, the response includes that power. The UTF-8 JSON file has the form `{"watts": 183.4, "time": 1798286400}`, where `time` is epoch seconds. A reading older than 60 seconds or more than 60 seconds in the future returns `{"watts": null}`; a missing or invalid file returns `plug: null`.
+
+`/v1/usage` also returns `model_speed` with `state`, `output_per_s` and `input_per_s`. When `model_url` is empty, the entire `model_speed` field is `null`. If the model server does not answer, `state` is `null`. The state is `idle`, `reading` or `writing`, describing whether the model is idle, reading a prompt or writing tokens. It works with model servers that provide `GET /slots`, such as `llama-server`.
+
+## Security details
+
+- Every request except `POST /v1/pair` requires a signature. The `device` key authorizes ordinary requests; the `approval` key authorizes model switches and decisions. Using `approval` requires a fingerprint or screen lock.
+- The signature covers the method, raw path and query, timestamp, nonce, and SHA-256 of the body. Headers are `X-HomeBotManager-Device`, `X-HomeBotManager-Key`, `X-HomeBotManager-Time`, `X-HomeBotManager-Nonce`, and `X-HomeBotManager-Signature`. Timestamps outside 60 seconds and reused nonces are rejected.
+- Request bodies are limited to 1 MiB. FastAPI documentation routes `/docs`, `/redoc`, and `/openapi.json` are disabled.
+- Replies to messages sent from the app are also sent to Telegram through the bot account. Undelivered replies wait on disk for at most 24 hours in a file with permissions 0600.
+- State directories use mode 0700 and state files mode 0600. Audit events contain no message content, signatures, keys, or pairing codes.
+- Tokens, keys, the PC address, and signing files are never committed.
+
+## Reporting vulnerabilities
+
+See [SECURITY.md](SECURITY.md) for private reporting through GitHub.
+
+## License
+
+HomeBotManager is available under the MIT License. See [LICENSE.md](LICENSE.md).
