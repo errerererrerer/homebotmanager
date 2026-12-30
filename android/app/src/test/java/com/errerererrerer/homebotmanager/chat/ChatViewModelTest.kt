@@ -89,7 +89,14 @@ private suspend fun TestScope.makeChatViewModel(
         keys,
         StandardTestDispatcher(testScheduler)
     )
-    return ChatViewModel("bot-coder", client, store, newMessageId)
+    val files = object : OutgoingFiles {
+        override suspend fun add(source: FileSource): AddedFile = error("Unexpected add")
+        override suspend fun read(id: String, offset: Long, limit: Int): ByteArray? =
+            error("Unexpected read")
+        override suspend fun delete(id: String): Unit = error("Unexpected delete")
+        override suspend fun clear(): Unit = error("Unexpected clear")
+    }
+    return ChatViewModel("bot-coder", client, store, files, newMessageId)
 }
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModelTest {
@@ -122,7 +129,7 @@ class ChatViewModelTest {
         pending.complete(ApiResult.Refused(401, ""))
         runCurrent()
         viewModel.viewModelScope.cancel()
-        assertEquals(listOf("hello"), queued)
+        assertEquals(listOf(QueuedMessage("hello")), queued)
         assertEquals("", draft)
     }
 
@@ -171,14 +178,14 @@ class ChatViewModelTest {
             assertEquals(case.error, afterFirst.error)
             assertEquals(case.offline, afterFirst.offline)
             assertEquals(true, afterFirst.sending)
-            assertEquals(listOf("hello"), afterFirst.conversation.queued)
+            assertEquals(listOf(QueuedMessage("hello")), afterFirst.conversation.queued)
             assertEquals(messageId, afterFirst.conversation.outgoingId)
             assertEquals(case.failures + 2, requests.size)
             requests.take(case.failures + 1).forEach {
                 assertEquals(expectedBody, it.body.decodeToString())
             }
             assertEquals("/v1/chat/bot-coder/$jobId", requests[case.failures + 1].path)
-            assertEquals(emptyList<String>(), finalState.conversation.queued)
+            assertEquals(emptyList<QueuedMessage>(), finalState.conversation.queued)
             assertEquals(null, finalState.conversation.pendingJobId)
             assertEquals(listOf("hello", "answer"), finalState.conversation.messages.map { it.text })
             assertEquals(null, finalState.error)
@@ -287,7 +294,7 @@ class ChatViewModelTest {
             assertEquals("", viewModel.state.value.draft)
             assertEquals(false, viewModel.state.value.sending)
             assertEquals(false, viewModel.state.value.offline)
-            assertEquals(listOf("hello"), viewModel.state.value.conversation.queued)
+            assertEquals(listOf(QueuedMessage("hello")), viewModel.state.value.conversation.queued)
             assertEquals("a".repeat(32), viewModel.state.value.conversation.outgoingId)
             assertEquals(1, transport.requests.size)
             viewModel.send()
@@ -465,14 +472,14 @@ class ChatViewModelTest {
         viewModel.send()
         runCurrent()
 
-        assertEquals(listOf("second", "third"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("second"), QueuedMessage("third")), viewModel.state.value.conversation.queued)
         assertEquals("", viewModel.state.value.draft)
         assertEquals(2, transport.requests.size)
 
         advanceTimeBy(3_000)
         runCurrent()
 
-        assertEquals(listOf("third"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("third")), viewModel.state.value.conversation.queued)
         assertEquals(secondJobId, viewModel.state.value.conversation.pendingJobId)
         assertEquals(listOf("first", "one", "second"), viewModel.state.value.conversation.messages.map { it.text })
         assertEquals(5, transport.requests.size)
@@ -480,7 +487,7 @@ class ChatViewModelTest {
         advanceTimeBy(3_000)
         runCurrent()
 
-        assertEquals(emptyList<String>(), viewModel.state.value.conversation.queued)
+        assertEquals(emptyList<QueuedMessage>(), viewModel.state.value.conversation.queued)
         assertEquals(null, viewModel.state.value.conversation.pendingJobId)
         assertEquals(false, viewModel.state.value.sending)
         assertEquals(listOf("first", "one", "second", "two", "third", "three"), viewModel.state.value.conversation.messages.map { it.text })
@@ -517,12 +524,12 @@ class ChatViewModelTest {
             transport.responses += ApiResult.Success("{\"job_id\":\"$nextJobId\"}")
             transport.responses += ApiResult.Success("{\"status\":\"done\",\"text\":\"answer\"}")
             val store = ChatTestStore(
-                Conversation(pendingJobId = jobId, queued = listOf("next"))
+                Conversation(pendingJobId = jobId, queued = listOf(QueuedMessage("next")))
             )
             val viewModel = makeChatViewModel(transport, store)
             runCurrent()
 
-            assertEquals(emptyList<String>(), viewModel.state.value.conversation.queued)
+            assertEquals(emptyList<QueuedMessage>(), viewModel.state.value.conversation.queued)
             assertEquals(null, viewModel.state.value.conversation.pendingJobId)
             assertEquals(listOf("next", "answer"), viewModel.state.value.conversation.messages.map { it.text })
             transport.assertRequests(
@@ -568,7 +575,7 @@ class ChatViewModelTest {
         assertEquals(firstBody, requests[0].body.decodeToString())
         assertEquals(firstBody, requests[1].body.decodeToString())
         assertEquals(secondBody, requests[3].body.decodeToString())
-        assertEquals(listOf("second"), state.conversation.queued)
+        assertEquals(listOf(QueuedMessage("second")), state.conversation.queued)
         assertEquals("b".repeat(32), state.conversation.outgoingId)
         assertEquals(null, state.conversation.pendingJobId)
         assertEquals(listOf("first", "one"), state.conversation.messages.map { it.text })
@@ -583,7 +590,7 @@ class ChatViewModelTest {
         useChatTestMain()
         val transport = ChatTestTransport()
         transport.defaultResult = ApiResult.Offline
-        val store = ChatTestStore(Conversation(queued = listOf("first")))
+        val store = ChatTestStore(Conversation(queued = listOf(QueuedMessage("first"))))
         val viewModel = makeChatViewModel(transport, store)
         runCurrent()
         viewModel.setDraft("  second  ")
@@ -591,7 +598,7 @@ class ChatViewModelTest {
         viewModel.send()
         runCurrent()
 
-        assertEquals(listOf("first", "second"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("first"), QueuedMessage("second")), viewModel.state.value.conversation.queued)
         assertEquals("", viewModel.state.value.draft)
         assertEquals(null, viewModel.state.value.error)
         assertEquals(true, viewModel.state.value.offline)
@@ -610,7 +617,7 @@ class ChatViewModelTest {
         val transport = ChatTestTransport()
         val pending = CompletableDeferred<ApiResult>()
         transport.pending = pending
-        val store = ChatTestStore(Conversation(queued = listOf("first", "second")))
+        val store = ChatTestStore(Conversation(queued = listOf(QueuedMessage("first"), QueuedMessage("second"))))
         val viewModel = makeChatViewModel(transport, store)
         runCurrent()
         viewModel.send()
@@ -618,14 +625,14 @@ class ChatViewModelTest {
 
         viewModel.removeQueued(0)
         runCurrent()
-        assertEquals(listOf("first", "second"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("first"), QueuedMessage("second")), viewModel.state.value.conversation.queued)
         viewModel.removeQueued(1)
         runCurrent()
-        assertEquals(listOf("first"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("first")), viewModel.state.value.conversation.queued)
 
         pending.complete(ApiResult.Offline)
         runCurrent()
-        assertEquals(listOf("first"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("first")), viewModel.state.value.conversation.queued)
         assertEquals("a".repeat(32), viewModel.state.value.conversation.outgoingId)
         assertEquals(null, viewModel.state.value.error)
         assertEquals(true, viewModel.state.value.offline)
@@ -633,7 +640,7 @@ class ChatViewModelTest {
 
         viewModel.removeQueued(0)
         runCurrent()
-        assertEquals(emptyList<String>(), viewModel.state.value.conversation.queued)
+        assertEquals(emptyList<QueuedMessage>(), viewModel.state.value.conversation.queued)
         assertEquals(null, viewModel.state.value.conversation.outgoingId)
         assertEquals(null, viewModel.state.value.error)
         assertEquals(false, viewModel.state.value.offline)
@@ -686,7 +693,7 @@ class ChatViewModelTest {
         viewModel.send()
         runCurrent()
 
-        assertEquals(emptyList<String>(), viewModel.state.value.conversation.queued)
+        assertEquals(emptyList<QueuedMessage>(), viewModel.state.value.conversation.queued)
         assertEquals(null, viewModel.state.value.conversation.pendingJobId)
         assertEquals("", viewModel.state.value.draft)
         assertEquals(listOf("old answer", "next", "new answer"), viewModel.state.value.conversation.messages.map { it.text })
@@ -712,7 +719,7 @@ class ChatViewModelTest {
         viewModel.setDraft("next")
         viewModel.send()
         runCurrent()
-        assertEquals(listOf("next"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("next")), viewModel.state.value.conversation.queued)
         assertEquals("", viewModel.state.value.draft)
         assertEquals(2, transport.requests.size)
         viewModel.viewModelScope.cancel()
@@ -731,7 +738,7 @@ class ChatViewModelTest {
 
         assertEquals(0, preTransport.requests.size)
         assertEquals(ChatError.SERVER, preViewModel.state.value.error)
-        assertEquals(listOf("hello"), preViewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("hello")), preViewModel.state.value.conversation.queued)
         assertEquals("", preViewModel.state.value.draft)
         assertEquals(false, preViewModel.state.value.sending)
         preViewModel.viewModelScope.cancel()
@@ -750,12 +757,12 @@ class ChatViewModelTest {
 
         assertEquals(1, postTransport.requests.size)
         assertEquals(listOf("hello"), postViewModel.state.value.conversation.messages.map { it.text })
-        assertEquals(emptyList<String>(), postViewModel.state.value.conversation.queued)
+        assertEquals(emptyList<QueuedMessage>(), postViewModel.state.value.conversation.queued)
         assertEquals(jobId, postViewModel.state.value.conversation.pendingJobId)
         assertEquals(null, postViewModel.state.value.conversation.outgoingId)
         assertEquals(ChatError.SERVER, postViewModel.state.value.error)
         assertEquals(false, postViewModel.state.value.sending)
-        assertEquals(listOf("hello"), postStore.conversation.queued)
+        assertEquals(listOf(QueuedMessage("hello")), postStore.conversation.queued)
         assertEquals("a".repeat(32), postStore.conversation.outgoingId)
 
         val recreated = makeChatViewModel(postTransport, postStore)
@@ -777,23 +784,23 @@ class ChatViewModelTest {
         val transport = ChatTestTransport()
         val pending = CompletableDeferred<ApiResult>()
         transport.pending = pending
-        val store = ChatTestStore(Conversation(queued = listOf("first", "second", "third")))
+        val store = ChatTestStore(Conversation(queued = listOf(QueuedMessage("first"), QueuedMessage("second"), QueuedMessage("third"))))
         val viewModel = makeChatViewModel(transport, store)
         runCurrent()
-        assertEquals(listOf("first", "second", "third"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("first"), QueuedMessage("second"), QueuedMessage("third")), viewModel.state.value.conversation.queued)
 
         viewModel.removeQueued(0)
         runCurrent()
-        assertEquals(listOf("first", "second", "third"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("first"), QueuedMessage("second"), QueuedMessage("third")), viewModel.state.value.conversation.queued)
         viewModel.removeQueued(1)
         runCurrent()
-        assertEquals(listOf("first", "third"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("first"), QueuedMessage("third")), viewModel.state.value.conversation.queued)
 
         pending.complete(ApiResult.Success("{\"job_id\":\"$jobId\"}"))
         transport.pending = null
         transport.defaultResult = ApiResult.Success("{\"status\":\"waiting\"}")
         runCurrent()
-        assertEquals(listOf("third"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("third")), viewModel.state.value.conversation.queued)
         assertEquals(jobId, viewModel.state.value.conversation.pendingJobId)
         assertEquals(viewModel.state.value.conversation, store.conversation)
         viewModel.viewModelScope.cancel()
@@ -805,7 +812,7 @@ class ChatViewModelTest {
         val transport = ChatTestTransport()
         val pending = CompletableDeferred<ApiResult>()
         transport.pending = pending
-        val store = ChatTestStore(Conversation(queued = listOf("first", "second", "third")))
+        val store = ChatTestStore(Conversation(queued = listOf(QueuedMessage("first"), QueuedMessage("second"), QueuedMessage("third"))))
         val viewModel = makeChatViewModel(transport, store)
         runCurrent()
         assertEquals(1, transport.requests.size)
@@ -817,14 +824,14 @@ class ChatViewModelTest {
         transport.pending = null
         transport.defaultResult = ApiResult.Success("{\"status\":\"waiting\"}")
         runCurrent()
-        assertEquals(listOf("second", "third"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("second"), QueuedMessage("third")), viewModel.state.value.conversation.queued)
         assertEquals(2, store.saves.size)
         viewModel.removeQueued(0)
         runCurrent()
-        assertEquals(listOf("third"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("third")), viewModel.state.value.conversation.queued)
         saveGate.complete(Unit)
         runCurrent()
-        assertEquals(listOf("third"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("third")), viewModel.state.value.conversation.queued)
         assertEquals(viewModel.state.value.conversation, store.conversation)
         viewModel.viewModelScope.cancel()
     }
@@ -834,7 +841,7 @@ class ChatViewModelTest {
         useChatTestMain()
         val transport = ChatTestTransport()
         transport.defaultResult = ApiResult.Refused(401, "")
-        val queued = (1..20).map { "message-$it" }
+        val queued = (1..20).map { QueuedMessage("message-$it") }
         val store = ChatTestStore(Conversation(queued = queued))
         val viewModel = makeChatViewModel(transport, store)
         runCurrent()
@@ -850,7 +857,7 @@ class ChatViewModelTest {
 
         viewModel.removeQueued(3)
         runCurrent()
-        val remaining = queued - "message-4"
+        val remaining = queued - QueuedMessage("message-4")
         assertEquals(remaining, viewModel.state.value.conversation.queued)
         assertEquals(remaining, store.saves.last().queued)
         viewModel.removeQueued(-1)
@@ -897,14 +904,14 @@ class ChatViewModelTest {
         runCurrent()
         assertEquals(1, transport.requests.size)
         assertEquals(
-            Conversation(queued = listOf("next"), outgoingId = "a".repeat(32)),
+            Conversation(queued = listOf(QueuedMessage("next")), outgoingId = "a".repeat(32)),
             viewModel.state.value.conversation
         )
         assertEquals("", viewModel.state.value.draft)
         pending.complete(ApiResult.Refused(500, ""))
         runCurrent()
         assertEquals(ChatError.SERVER, viewModel.state.value.error)
-        assertEquals(listOf("next"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("next")), viewModel.state.value.conversation.queued)
         assertEquals(1, transport.requests.size)
         viewModel.viewModelScope.cancel()
     }
@@ -1130,7 +1137,7 @@ class ChatViewModelTest {
 
         assertEquals(2, transport.requests.size)
         assertEquals(listOf("telegram"), viewModel.state.value.conversation.messages.map { it.text })
-        assertEquals(listOf("hello"), viewModel.state.value.conversation.queued)
+        assertEquals(listOf(QueuedMessage("hello")), viewModel.state.value.conversation.queued)
         assertEquals("a".repeat(32), viewModel.state.value.conversation.outgoingId)
 
         transport.responses += ApiResult.Success("{\"status\":\"done\",\"text\":\"answer\"}")
@@ -1140,7 +1147,7 @@ class ChatViewModelTest {
             listOf("telegram", "hello", "answer"),
             viewModel.state.value.conversation.messages.map { it.text }
         )
-        assertEquals(emptyList<String>(), viewModel.state.value.conversation.queued)
+        assertEquals(emptyList<QueuedMessage>(), viewModel.state.value.conversation.queued)
         assertEquals(null, viewModel.state.value.conversation.pendingJobId)
         watcher.cancel()
         runCurrent()

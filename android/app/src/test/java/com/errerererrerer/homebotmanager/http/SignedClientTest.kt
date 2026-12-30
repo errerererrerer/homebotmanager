@@ -14,6 +14,8 @@ import java.util.Base64
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -168,6 +170,50 @@ class SignedClientTest {
             )
             assertNull(client.approvalSignature())
             assertEquals(0, transport.requests.size)
+        }
+    }
+
+    @Test
+    fun postBytesSignsExactBodyAndSetsBinaryContentType() = runTest {
+        val keys = FakeSigningKeys()
+        keys.create(KeyRole.DEVICE)
+        val transport = RecordingTransport()
+        val client = makeClient(keys, transport, StandardTestDispatcher(testScheduler))
+        val body = byteArrayOf(0, 1, 2, -1)
+        val path = "/v1/files/${"a".repeat(32)}?offset=0"
+        assertEquals(ApiResult.Success("ok"), client.postBytes(path, body))
+        val request = transport.requests.single()
+        assertEquals("application/octet-stream", request.headers.getValue("Content-Type"))
+        assertEquals(body.size, request.body.size)
+        assertTrue(request.body.contentEquals(body))
+        verifySignature(request, keys.publicKey(KeyRole.DEVICE))
+    }
+    @Test
+    fun postBytesKeepsBinaryContentTypeOnWire() = runTest {
+        val server = MockWebServer()
+        try {
+            server.start()
+            server.enqueue(MockResponse.Builder().code(200).body("ok").build())
+            val keys = FakeSigningKeys()
+            keys.create(KeyRole.DEVICE)
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val address = server.url("").toString().removeSuffix("/")
+            val client = SignedClient(
+                ServerClient(ServerAddress(address), dispatcher),
+                RequestSigner("device-id", { 1700000000L }, { "0123456789abcdef" }),
+                keys,
+                dispatcher
+            )
+            val body = "chunk".toByteArray()
+            assertEquals(
+                ApiResult.Success("ok"),
+                client.postBytes("/v1/files/${"b".repeat(32)}?offset=0", body)
+            )
+            val request = server.takeRequest()
+            assertEquals("application/octet-stream", request.headers.get("Content-Type"))
+            assertEquals("chunk", request.body?.utf8())
+        } finally {
+            server.close()
         }
     }
 }

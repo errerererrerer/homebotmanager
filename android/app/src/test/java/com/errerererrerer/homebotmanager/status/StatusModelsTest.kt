@@ -116,6 +116,22 @@ class StatusModelsTest {
     }
 
     @Test
+    fun parsesOptionalPhotosCapability() {
+        val withPhotos = extendedStatusJson.replace(
+            "\"approvals\":true",
+            "\"approvals\":true,\"photos\":true"
+        )
+        val withoutPhotos = extendedStatusJson.replace(
+            "\"approvals\":true",
+            "\"approvals\":true,\"photos\":false"
+        )
+
+        assertEquals(true, requireNotNull(parseStatus(withPhotos)).photos)
+        assertEquals(false, requireNotNull(parseStatus(withoutPhotos)).photos)
+        assertEquals(null, requireNotNull(parseStatus(extendedStatusJson)).photos)
+    }
+
+    @Test
     fun rejectsMissingRequiredFieldAndNonJson() {
         val withoutMode = fullStatusJson.replace("\"mode\": \"mistral\",", "")
 

@@ -2,6 +2,8 @@ package com.errerererrerer.homebotmanager
 
 import android.content.Context
 import com.errerererrerer.homebotmanager.chat.ChatStore
+import com.errerererrerer.homebotmanager.chat.DiskOutgoingFiles
+import com.errerererrerer.homebotmanager.chat.OutgoingFiles
 import com.errerererrerer.homebotmanager.chat.PreferencesChatStore
 import com.errerererrerer.homebotmanager.http.ServerClient
 import com.errerererrerer.homebotmanager.http.SignedClient
@@ -16,6 +18,7 @@ import com.errerererrerer.homebotmanager.security.RequestSigner
 import com.errerererrerer.homebotmanager.security.newNonce
 import com.errerererrerer.homebotmanager.status.BotListStore
 import com.errerererrerer.homebotmanager.status.PreferencesBotListStore
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +35,12 @@ class AppContainer(context: Context) {
     val chatStore: ChatStore = PreferencesChatStore(context.applicationContext, dispatcher)
     val botListStore: BotListStore = PreferencesBotListStore(context.applicationContext, dispatcher)
     val noticeStore: NoticeStore = PreferencesNoticeStore(context.applicationContext, dispatcher)
+    val outgoingFiles: OutgoingFiles = DiskOutgoingFiles(
+        File(context.applicationContext.filesDir, "outgoing"),
+        dispatcher,
+        { newNonce() },
+        { System.currentTimeMillis() }
+    )
     val appVisible: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val noticeTarget: MutableStateFlow<NoticeTarget?> = MutableStateFlow(null)
 
@@ -56,6 +65,13 @@ class AppContainer(context: Context) {
             throw e
         } catch (_: Exception) {
             // Notice cleanup failures must not prevent phone unpairing.
+        }
+        try {
+            outgoingFiles.clear()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Outgoing-file cleanup failures must not prevent phone unpairing.
         }
         pairingService.unpair()
     }

@@ -60,10 +60,12 @@ class Settings(_SettingsBase):
     models: tuple[ModelConfig, ...] = ()
     approvals: bool = True
     model_url: str = ""
+    bot_home: str = ""
+    photos: bool = False
 
 
 _FIELD_NAMES = ("host", "port", "bots_dir", "state_dir")
-_OPTIONAL_FIELD_NAMES = ("note_prefix", "note_aside", "approvals", "model_url")
+_OPTIONAL_FIELD_NAMES = ("note_prefix", "note_aside", "approvals", "model_url", "bot_home", "photos")
 _BOT_FIELDS = frozenset(("name", "port", "label"))
 _NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _BOTS_ERROR = "Invalid bots configuration"
@@ -181,7 +183,7 @@ def _read_toml(path: Path) -> dict[str, object]:
 
 def _validate_type(field: str, value: object) -> None:
     """Require the TOML type of one setting, excluding booleans as ports."""
-    if field == "approvals":
+    if field in ("approvals", "photos"):
         valid = isinstance(value, bool)
         expected = "bool"
     elif field == "port":
@@ -229,6 +231,9 @@ def _settings_from_data(data: dict[str, object]) -> Settings:
     if not 1024 <= port <= 65535:
         raise ValueError("Server port must be between 1024 and 65535")
     model_url = _validate_model_url(cast(str, data.get("model_url", "")), port)
+    bot_home = cast(str, data.get("bot_home", ""))
+    if bot_home and not Path(bot_home).is_absolute():
+        raise ValueError("bot_home must be an absolute path")
 
     bots = _validate_bots(data["bots"]) if "bots" in data else DEFAULT_BOTS
     models = _validate_models(data["models"], bots) if "models" in data else ()
@@ -254,6 +259,8 @@ def _settings_from_data(data: dict[str, object]) -> Settings:
         models=models,
         approvals=cast(bool, data.get("approvals", True)),
         model_url=model_url,
+        bot_home=bot_home,
+        photos=cast(bool, data.get("photos", False)),
     )
 
 

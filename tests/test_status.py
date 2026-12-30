@@ -259,6 +259,7 @@ def _expected_status() -> dict[str, object]:
         "queue_held": True,
         "group_running": True,
         "approvals": True,
+        "photos": False,
     }
 
 
@@ -267,6 +268,20 @@ def _route_client(settings: Settings, registry: Mock, runner: Mock) -> TestClien
     app = FastAPI()
     app.include_router(create_router(settings, registry, runner))
     return TestClient(app)
+
+
+@pytest.mark.parametrize("photos", [False, True])
+def test_status_route_returns_the_photos_setting(tmp_path: Path, photos: bool) -> None:
+    """The status response exposes both configured photo capabilities."""
+    settings = replace(_settings(tmp_path), photos=photos)
+    registry = Mock(statuses=Mock(return_value=[]))
+    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=1, stdout=""))
+
+    with _route_client(settings, registry, runner) as client:
+        response = client.get("/v1/status")
+
+    assert response.status_code == 200
+    assert response.json()["photos"] is photos
 
 
 def test_status_route_with_no_models_returns_empty_collections(tmp_path: Path) -> None:
@@ -287,6 +302,7 @@ def test_status_route_with_no_models_returns_empty_collections(tmp_path: Path) -
         "queue_held": False,
         "group_running": False,
         "approvals": True,
+        "photos": False,
     }
     assert runner.call_count == 1
 
@@ -311,6 +327,7 @@ def test_status_route_with_approvals_disabled_skips_queue_checks(tmp_path: Path)
         "queue_held": False,
         "group_running": None,
         "approvals": False,
+        "photos": False,
     }
     runner.assert_not_called()
 

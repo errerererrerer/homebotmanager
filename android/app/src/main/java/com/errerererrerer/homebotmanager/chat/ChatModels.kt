@@ -4,6 +4,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonTransformingSerializer
 
 @Serializable
 enum class Author {
@@ -19,11 +23,30 @@ enum class Origin {
 }
 
 @Serializable
+data class ChatFile(val id: String, val name: String, val size: Long)
+
+@Serializable
+data class QueuedMessage(
+    val text: String,
+    val files: List<ChatFile> = emptyList()
+)
+
+object QueuedMessageSerializer : JsonTransformingSerializer<QueuedMessage>(QueuedMessage.serializer()) {
+    override fun transformDeserialize(element: JsonElement): JsonElement =
+        if (element is JsonPrimitive) {
+            JsonObject(mapOf("text" to element))
+        } else {
+            element
+        }
+}
+
+@Serializable
 data class ChatMessage(
     val author: Author,
     val text: String,
     val origin: Origin = Origin.APP,
-    val time: Long? = null
+    val time: Long? = null,
+    val files: List<ChatFile> = emptyList()
 )
 
 @Serializable
@@ -31,7 +54,7 @@ data class Conversation(
     val messages: List<ChatMessage> = emptyList(),
     val pendingJobId: String? = null,
     val startNew: Boolean = false,
-    val queued: List<String> = emptyList(),
+    val queued: List<@Serializable(with = QueuedMessageSerializer::class) QueuedMessage> = emptyList(),
     val outgoingId: String? = null,
     val lastRemoteId: Long? = null,
     val unread: Int = 0

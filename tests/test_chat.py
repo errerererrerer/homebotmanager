@@ -62,6 +62,12 @@ def _http_app(
         return create_app(settings)
 
 
+_FILE_PAYLOAD: dict[str, object] = {
+    "message": "hello",
+    "files": [{"id": "a" * 32, "name": "report.pdf", "size": 3}],
+}
+
+
 def _post_chat(
     app: FastAPI, payload: dict[str, object] | bytes, bot: str = "bot-coder", device_id: str = "phone"
 ) -> Response:
@@ -313,7 +319,7 @@ def test_failed_chat_hides_key_raw_error_and_session_from_public_outputs(
 
     service = ChatService(JobManager(), partial(ask_bot, registry, opener=opener), state_dir)
     app = FastAPI()
-    app.include_router(create_router(service))
+    app.include_router(create_router(service, Mock()))
     with caplog.at_level(logging.ERROR):
         post = _post_chat(app, {"message": "hello"})
         assert post.status_code == 202
@@ -393,6 +399,13 @@ def test_chat_post_accepts_message_boundaries(tmp_path: Path, length: int) -> No
         {"message": "x" * 8001},
         {"message": "hello", "message_id": "a" * 31},
         {"message": "hello", "message_id": "A" * 32},
+        {"message": "x", "files": [{"id": "A" * 32, "name": "x", "size": 1}]},
+        {"message": "x", "files": [{"id": "a" * 32, "name": "", "size": 1}]},
+        {"message": "x", "files": [{"id": "a" * 32, "name": "x", "size": 0}]},
+        {
+            "message": "hello",
+            "files": [{"id": f"{index:032x}", "name": "x", "size": 1} for index in range(6)],
+        },
         b'{"message":',
     ],
 )
@@ -405,6 +418,61 @@ def test_chat_validation_errors_are_generic(tmp_path: Path, payload: dict[str, o
 
     assert (response.status_code, response.json()) == (422, {"detail": "invalid request"})
     ask.assert_not_called()
+
+
+def test_start_without_file_delivery_releases_bot(tmp_path: Path) -> None:
+    """A missing delivery dependency does not submit or retain the busy bot."""
+    jobs = Mock(submit=Mock(return_value="job-id"))
+    service = ChatService(jobs, Mock(), tmp_path / "state", bots=["bot-coder"])
+    with pytest.raises(ValueError, match="^file delivery unavailable$"):
+        service.start("phone", "bot-coder", ChatRequest.model_validate(_FILE_PAYLOAD))
+    jobs.submit.assert_not_called()
+    assert service.start("phone", "bot-coder", ChatRequest(message="next")) == "job-id"
+
+
+@pytest.mark.parametrize("message", ["hello", ""])
+def test_chat_post_with_file_appends_attachment_and_replays(tmp_path: Path, message: str) -> None:
+    """File text and replay use one delivered attachment without another bot call."""
+    ask = Mock(return_value=BotReply(text="answer", session_id="session"))
+    app = _http_app(tmp_path, ask)
+    (tmp_path / "bots" / "bot-coder").mkdir(parents=True)
+    app.state.files.write("phone", "a" * 32, 0, b"abc")
+    payload = {**_FILE_PAYLOAD, "message": message}
+    payload["message_id"] = "c" * 32
+    response = _post_chat(app, payload)
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    assert _wait_http_result(app, "bot-coder", job_id)["status"] == "done"
+    path = str(tmp_path / "bots" / "bot-coder" / "cache" / "homebotmanager" / "aaaaaaaa-report.pdf")
+    expected = (message + "\n\n" if message else "") + f"[Attached file: {path}. Open it before answering.]"
+    assert ask.call_args.args[1:] == ("bot-coder", expected, None)
+    assert Path(path).read_bytes() == b"abc"
+    replay = _post_chat(app, payload)
+    assert replay.status_code == 202
+    assert replay.json() == {"job_id": job_id}
+    assert ask.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "detail"),
+    [(LookupError("unknown file"), 404, "unknown file"), (OSError("disk"), 500, "internal error")],
+)
+def test_chat_file_error_and_retry(tmp_path: Path, error: Exception, status: int, detail: str) -> None:
+    """File errors release the bot and do not save the replay identifier."""
+    ask = Mock(return_value=BotReply(text="answer", session_id="session"))
+    app = _http_app(tmp_path, ask)
+    (tmp_path / "bots" / "bot-coder").mkdir(parents=True)
+    payload = dict(_FILE_PAYLOAD)
+    payload["message_id"] = "b" * 32
+    with patch("homebotmanager.delivery.BotFiles.deliver", side_effect=error):
+        first = _post_chat(app, payload)
+    assert (first.status_code, first.json()) == (status, {"detail": detail})
+    ask.assert_not_called()
+    app.state.files.write("phone", "a" * 32, 0, b"abc")
+    second = _post_chat(app, payload)
+    assert second.status_code == 202
+    assert _wait_http_result(app, "bot-coder", second.json()["job_id"])["status"] == "done"
+    assert ask.call_count == 1
 
 
 def test_chat_post_rejects_an_unknown_bot(tmp_path: Path) -> None:
@@ -541,7 +609,7 @@ def test_message_id_deduplicates_during_and_after_work_and_restart(tmp_path: Pat
     assert restarted.start("phone", "bot-coder", payload) == first_id
     restarted_ask.assert_not_called()
     app = FastAPI()
-    app.include_router(create_router(restarted))
+    app.include_router(create_router(restarted, Mock()))
     assert _get_chat(app, "bot-coder", first_id).status_code == 404
     audit.assert_called_once_with("phone", "chat", "bot-coder", "requested")
     ask.assert_called_once_with("bot-coder", "first", None)

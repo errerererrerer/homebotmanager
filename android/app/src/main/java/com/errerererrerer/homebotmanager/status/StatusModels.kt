@@ -33,7 +33,8 @@ data class ServerStatus(
     @SerialName("queue_held") val queueHeld: Boolean,
     @SerialName("group_running") val groupRunning: Boolean?,
     val models: List<ModelInfo> = emptyList(),
-    val approvals: Boolean = true
+    val approvals: Boolean = true,
+    val photos: Boolean? = null
 ) {
     fun botEntries(): List<BotEntry> {
         val seen = mutableSetOf<String>()

@@ -53,8 +53,13 @@
     <string name="tab_status">Status</string>
     <string name="tab_chat">Chat</string>
     <string name="chat_no_bots">No bots yet. Check the connection to the PC.</string>
+    <string name="share_title">Share with a bot</string>
+    <string name="share_choose_bot">Choose a bot</string>
     <string name="chat_placeholder">Write a message</string>
     <string name="chat_send">Send</string>
+    <string name="chat_attach_files">Add files</string>
+    <string name="chat_remove_file">Remove %1$s</string>
+    <string name="chat_photo_warning">Bots cannot see images right now. The file will be sent, but the bot may not know what is in it.</string>
     <string name="chat_waiting">Waiting for the bot…</string>
     <string name="chat_queued_waiting">Waiting to send</string>
     <string name="chat_delivered">Delivered</string>
@@ -71,6 +76,10 @@
     <string name="chat_error_empty">Write a message before sending.</string>
     <string name="chat_error_too_long">The message is too long (maximum 8000 characters).</string>
     <string name="chat_error_queue_full">The message queue is full (maximum 20 messages).</string>
+    <string name="chat_error_too_many_files">You can add up to 5 files to one message.</string>
+    <string name="chat_error_file_too_large">Each file must be 20 MB or smaller.</string>
+    <string name="chat_error_file_empty">The selected file is empty or unavailable.</string>
+    <string name="chat_error_file_failed">The selected file could not be copied. Try again.</string>
     <string name="chat_error_group_running">The bots are working on an assignment. Write again later.</string>
     <string name="chat_error_bot_busy">The bot is busy. Try again later.</string>
     <string name="chat_error_state_unknown">The bot state is unknown. Try again later.</string>

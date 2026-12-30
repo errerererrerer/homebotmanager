@@ -6,9 +6,10 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
+from typing import Self
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .config import DEFAULT_BOTS
 from .bot_client import BotError, BotReply
@@ -20,6 +21,7 @@ from .conversations import (
     save_conversation,
     save_message_job,
 )
+from .delivery import BotFiles, ChatFile
 from .jobs import JobFailure, JobManager, _WorkerFailureContext
 from .security import DEVICE_HEADER
 
@@ -43,9 +45,23 @@ class _ChatServiceState:
 class ChatRequest(BaseModel):
     """Validate message boundaries, replay protection and conversation state."""
 
-    message: str = Field(min_length=1, max_length=8000)
+    message: str = Field(default="", max_length=8000)
     new_conversation: bool = False
     message_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    files: list[ChatFile] = Field(default_factory=list, max_length=5)
+
+    @model_validator(mode="after")
+    def require_message_or_files(self) -> Self:
+        """Require text or at least one attached file."""
+        if not self.message and not self.files:
+            raise ValueError("message or files required")
+        return self
+
+
+def _message_with_attachments(message: str, paths: list[str]) -> str:
+    """Append one explicit instruction line for every delivered file."""
+    attachments = "\n".join(f"[Attached file: {path}. Open it before answering.]" for path in paths)
+    return f"{message}\n\n{attachments}" if message else attachments
 
 
 class ChatService:
@@ -118,8 +134,18 @@ class ChatService:
         finally:
             self._release(pair)
 
-    def start(self, device_id: str, bot: str, payload: ChatRequest) -> str:
-        """Validate a chat request and submit one exclusively owned worker."""
+    def _deliver_files(self, device_id: str, bot: str, payload: ChatRequest, files: BotFiles | None) -> ChatRequest:
+        """Deliver requested files and return the worker payload with attachment lines."""
+        if not payload.files:
+            return payload
+        if files is None:
+            raise ValueError("file delivery unavailable")
+        paths = files.deliver(device_id, bot, payload.files)
+        message = _message_with_attachments(payload.message, paths)
+        return payload.model_copy(update={"message": message})
+
+    def start(self, device_id: str, bot: str, payload: ChatRequest, files: BotFiles | None = None) -> str:
+        """Validate a chat request, deliver files and submit one owned worker."""
         if bot not in self._allowed_bots:
             raise HTTPException(status_code=404, detail="unknown bot")
         pair = (device_id, bot)
@@ -137,7 +163,8 @@ class ChatService:
         try:
             if self._audit is not None:
                 self._audit(device_id, "chat", bot, "requested")
-            worker = partial(self._run, device_id, bot, payload)
+            worker_payload = self._deliver_files(device_id, bot, payload, files)
+            worker = partial(self._run, device_id, bot, worker_payload)
             owner = f"{device_id}/{bot}"
             if message_id is None:
                 job_id = self._jobs.submit(owner, worker)
@@ -198,15 +225,17 @@ class ChatService:
         return result
 
 
-def create_router(service: ChatService) -> APIRouter:
-    """Create chat endpoints with dependencies supplied by the service."""
+def create_router(service: ChatService, files: BotFiles) -> APIRouter:
+    """Create chat endpoints with service and file-delivery dependencies."""
     router = APIRouter()
 
     @router.post("/v1/chat/{bot}", status_code=202)
     def post_chat(bot: str, payload: ChatRequest, request: Request) -> dict[str, str]:
         """Start one chat job or map a pre-response I/O error to a safe 500."""
         try:
-            job_id = service.start(request.headers[DEVICE_HEADER], bot, payload)
+            job_id = service.start(request.headers[DEVICE_HEADER], bot, payload, files)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail="unknown file") from exc
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=500, detail="internal error") from exc
         return {"job_id": job_id}

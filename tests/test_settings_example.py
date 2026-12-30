@@ -21,6 +21,10 @@ note_aside = ""
 approvals = false
 # Optional local model server address, for example http://127.0.0.1:8090, used to show tokens per second.
 model_url = ""
+# Empty uses the PC path; otherwise set the absolute folder visible to the bot.
+bot_home = ""
+# Whether bots can see photos.
+photos = false
 
 # Bot endpoints and their display labels.
 [[bots]]
@@ -50,6 +54,7 @@ EXPECTED_ENDPOINTS = {
     "/v1/mode/{job_id}",
     "/v1/chat/{bot}",
     "/v1/chat/{bot}/{job_id}",
+    "/v1/files/{file_id}",
     "/v1/messages/{bot}",
     "/v1/approvals",
     "/v1/approvals/{id}",
@@ -157,6 +162,8 @@ def test_example_settings_load() -> None:
         "note_aside": "",
         "approvals": False,
         "model_url": "",
+        "bot_home": "",
+        "photos": False,
         "bots": [
             {"name": "bot-one", "port": 8642, "label": "Bot one"},
             {"name": "bot-two", "port": 8643, "label": "Bot two"},
@@ -196,8 +203,12 @@ def test_example_settings_load() -> None:
         ),
         approvals=False,
         model_url="",
+        bot_home="",
+        photos=False,
     )
     assert settings.model_url == ""
+    assert settings.bot_home == ""
+    assert settings.photos is False
 
 
 def test_readme_heading_levels_match() -> None:
@@ -218,8 +229,16 @@ def test_readme_code_blocks_match() -> None:
         assert _code_blocks(text) == expected
 
 
+def test_readme_example_matches_settings_example() -> None:
+    """Both READMEs contain exactly one copy of the loadable example configuration."""
+    expected = f"```toml\n{EXPECTED_EXAMPLE}```"
+
+    for text in _read_documents():
+        assert _code_blocks(text).count(expected) == 1
+
+
 def test_readme_endpoints_match_and_are_complete() -> None:
-    """Every available README lists exactly the eleven public HTTP endpoints."""
+    """Every available README lists exactly the twelve public HTTP endpoints."""
     for text in _read_documents():
         assert _endpoint_paths(text) == sorted(EXPECTED_ENDPOINTS)
 

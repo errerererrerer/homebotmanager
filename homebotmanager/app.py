@@ -23,6 +23,8 @@ from .bots import BotRegistry
 from .chat import ChatService, create_router as create_chat_router
 from .config import Settings
 from .decisions import create_decision_router
+from .delivery import BotFiles
+from .files import PhoneFiles, create_router as create_files_router
 from .limits import BodyLimitMiddleware
 from .jobs import JobManager
 from .mode import ModeSwitcher, create_router as create_mode_router
@@ -119,10 +121,13 @@ def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.store = store
+    app.state.files = PhoneFiles(settings.state_dir)
+    bot_files = BotFiles(app.state.files, settings.bots_dir, settings.bot_home)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     registry = BotRegistry(settings.bots_dir, bots=settings.bots)
     bot_names = tuple(bot.name for bot in settings.bots)
     app.include_router(create_status_router(settings, registry, subprocess.run))
+    app.include_router(create_files_router(app.state.files))
     usage = UsageDependencies(
         settings.bots_dir,
         Path("/proc"),
@@ -150,7 +155,7 @@ def create_app(settings: Settings) -> FastAPI:
         audit,
         bots=bot_names,
     )
-    app.include_router(create_chat_router(chat_service))
+    app.include_router(create_chat_router(chat_service, bot_files))
     app.include_router(
         create_notices_router(
             NoticeDependencies(
@@ -203,4 +208,5 @@ def serve(settings: Settings) -> None:
     """Start the relay and uvicorn with the validated network settings."""
     app = create_app(settings)
     app.state.relay.start()
+    app.state.files.clean(time.time())
     uvicorn.run(app, host=settings.host, port=settings.port, timeout_graceful_shutdown=5)

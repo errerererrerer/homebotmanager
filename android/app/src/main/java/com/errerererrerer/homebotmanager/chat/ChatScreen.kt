@@ -56,7 +56,7 @@ internal fun chatViewModel(
     bot: String,
     container: AppContainer
 ): ChatViewModel = viewModel(key = "${pairing.deviceId}_$bot") {
-    ChatViewModel(bot, container.signedClient(pairing), container.chatStore)
+    ChatViewModel(bot, container.signedClient(pairing), container.chatStore, container.outgoingFiles)
 }
 
 @Composable
@@ -65,6 +65,7 @@ fun ChatScreen(
     container: AppContainer,
     bots: List<BotEntry>,
     groupRunning: Boolean? = null,
+    photos: Boolean? = null,
     unreadByBot: Map<String, Int> = emptyMap(),
     requestedBot: String? = null,
     onRequestHandled: () -> Unit = {},
@@ -101,6 +102,7 @@ fun ChatScreen(
                 bot = bot,
                 onSelectBot = { selectedBot.value = it },
                 groupRunning = groupRunning,
+                photos = photos,
                 unreadByBot = unreadByBot,
                 modifier = modifier
             )
@@ -127,35 +129,49 @@ private fun MessageInput(
     draft: String,
     loaded: Boolean,
     sending: Boolean,
+    draftFiles: List<ChatFile>,
+    addingFiles: Boolean,
+    photos: Boolean?,
     onDraftChange: (String) -> Unit,
+    onAddFiles: (List<FileSource>) -> Unit,
+    onRemoveFile: (String) -> Unit,
     onSend: () -> Unit,
     onNewConversation: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        OutlinedTextField(
-            value = draft,
-            onValueChange = onDraftChange,
-            modifier = Modifier.weight(1f),
-            placeholder = { Text(text = stringResource(R.string.chat_placeholder)) },
-            maxLines = 4
+    Column(modifier = Modifier.fillMaxWidth()) {
+        DraftFiles(
+            files = draftFiles,
+            adding = addingFiles,
+            photos = photos,
+            onRemove = onRemoveFile
         )
-        Button(
-            onClick = onSend,
-            enabled = loaded
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = stringResource(R.string.chat_send))
+            OutlinedTextField(
+                value = draft,
+                onValueChange = onDraftChange,
+                modifier = Modifier.weight(1f),
+                placeholder = { Text(text = stringResource(R.string.chat_placeholder)) },
+                maxLines = 4
+            )
+            AttachFilesButton(onAddFiles = onAddFiles)
+            Button(
+                onClick = onSend,
+                enabled = loaded && !addingFiles
+            ) {
+                Text(text = stringResource(R.string.chat_send))
+            }
         }
-    }
-    TextButton(
-        onClick = onNewConversation,
-        enabled = loaded && !sending,
-        modifier = Modifier.padding(horizontal = 8.dp)
-    ) {
-        Text(text = stringResource(R.string.chat_new_conversation))
+        TextButton(
+            onClick = onNewConversation,
+            enabled = loaded && !sending,
+            modifier = Modifier.padding(horizontal = 8.dp)
+        ) {
+            Text(text = stringResource(R.string.chat_new_conversation))
+        }
     }
 }
 
@@ -230,6 +246,7 @@ private fun ChatConversation(
     bot: String,
     onSelectBot: (String) -> Unit,
     groupRunning: Boolean?,
+    photos: Boolean?,
     unreadByBot: Map<String, Int>,
     modifier: Modifier
 ) {
@@ -314,7 +331,12 @@ private fun ChatConversation(
             draft = state.draft,
             loaded = state.loaded,
             sending = state.sending,
+            draftFiles = state.draftFiles,
+            addingFiles = state.addingFiles,
+            photos = photos,
             onDraftChange = viewModel::setDraft,
+            onAddFiles = viewModel::addFiles,
+            onRemoveFile = viewModel::removeDraftFile,
             onSend = viewModel::send,
             onNewConversation = { showNewConversationDialog.value = true }
         )

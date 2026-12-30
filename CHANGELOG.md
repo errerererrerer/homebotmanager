@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.11.0] - 2026-12-31
+
+Files and photos in chat.
+
+### Added
+
+- Files and photos in chat messages, up to 5 files of 20 MB each, also without text
+- Android "Share" from other apps to a chosen bot
+- Uploads in small parts that continue after a lost connection
+- Settings `bot_home` and `photos`; the app says when the bots cannot see images
+
+### Changed
+
+- The app stays in one window when it is opened from a notification or a share
+
 ## [0.10.0] - 2026-12-30
 
 First public version.

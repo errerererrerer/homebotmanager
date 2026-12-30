@@ -23,6 +23,9 @@ import com.errerererrerer.homebotmanager.notices.parseNoticeTarget
 import com.errerererrerer.homebotmanager.pairing.PairingScreen
 import com.errerererrerer.homebotmanager.pairing.PairingStatus
 import com.errerererrerer.homebotmanager.pairing.PairingViewModel
+import com.errerererrerer.homebotmanager.share.ShareDialog
+import com.errerererrerer.homebotmanager.share.ShareViewModel
+import com.errerererrerer.homebotmanager.share.sharedContentFromIntent
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
@@ -35,11 +38,12 @@ class MainActivity : FragmentActivity() {
                 requireNotNull(modelClass.cast(PairingViewModel(container.pairingService, Build.MODEL)))
         }
     }
+    private val shareViewModel: ShareViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
-            readNoticeTarget(intent)
+            readIntent(intent)
         }
         enableEdgeToEdge()
         if (savedInstanceState == null || !homeBotManagerApplication.isPairingRead) {
@@ -50,6 +54,7 @@ class MainActivity : FragmentActivity() {
                 Surface(modifier = Modifier.safeDrawingPadding()) {
                     val status by container.pairingService.status.collectAsStateWithLifecycle()
                     val formState by pairingViewModel.state.collectAsStateWithLifecycle()
+                    val sharedContent = shareViewModel.content.collectAsStateWithLifecycle().value
                     when (val currentStatus = status) {
                         PairingStatus.Loading -> CircularProgressIndicator()
                         PairingStatus.NotPaired -> PairingScreen(
@@ -58,14 +63,24 @@ class MainActivity : FragmentActivity() {
                             onCodeChange = pairingViewModel::setCode,
                             onPair = pairingViewModel::pair
                         )
-                        is PairingStatus.Active -> HomeScreen(
-                            pairing = currentStatus.pairing,
-                            container = container,
-                            activity = this@MainActivity,
-                            onUnpair = {
-                                lifecycleScope.launch { container.unpair() }
+                        is PairingStatus.Active -> {
+                            HomeScreen(
+                                pairing = currentStatus.pairing,
+                                container = container,
+                                activity = this@MainActivity,
+                                onUnpair = {
+                                    lifecycleScope.launch { container.unpair() }
+                                }
+                            )
+                            if (sharedContent != null) {
+                                ShareDialog(
+                                    pairing = currentStatus.pairing,
+                                    container = container,
+                                    content = sharedContent,
+                                    onDone = { shareViewModel.content.value = null }
+                                )
                             }
-                        )
+                        }
                     }
                 }
             }
@@ -84,7 +99,12 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        readIntent(intent)
+    }
+
+    private fun readIntent(intent: Intent?) {
         readNoticeTarget(intent)
+        sharedContentFromIntent(intent)?.let { shareViewModel.content.value = it }
     }
 
     private fun readNoticeTarget(intent: Intent?) {

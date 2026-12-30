@@ -21,6 +21,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -28,6 +30,10 @@ enum class ChatError {
     EMPTY,
     TOO_LONG,
     QUEUE_FULL,
+    TOO_MANY_FILES,
+    FILE_TOO_LARGE,
+    FILE_EMPTY,
+    FILE_FAILED,
     GROUP_RUNNING,
     BOT_BUSY,
     STATE_UNKNOWN,
@@ -50,15 +56,19 @@ data class ChatState(
     val sending: Boolean = false,
     val offline: Boolean = false,
     val error: ChatError? = null,
-    val detail: String? = null
+    val detail: String? = null,
+    val draftFiles: List<ChatFile> = emptyList(),
+    val addingFiles: Boolean = false
 )
 
 class ChatViewModel(
     private val bot: String,
     private val client: SignedClient,
     private val store: ChatStore,
+    private val files: OutgoingFiles,
     private val newMessageId: () -> String = { newNonce() }
 ) : ViewModel() {
+    private val fileSender = FileSender(client, files)
     private val mutableState = MutableStateFlow(ChatState())
     val state: StateFlow<ChatState> = mutableState
     val unread: Flow<Int> = state
@@ -70,6 +80,8 @@ class ChatViewModel(
     private var retryWakeUp: CompletableDeferred<Unit>? = null
     private val saveMutex = Mutex()
     private val remoteMutex = Mutex()
+    private val addFilesMutex = Mutex()
+    private var activeAddCalls = 0
 
     init {
         viewModelScope.launch {
@@ -96,6 +108,43 @@ class ChatViewModel(
 
     fun setDraft(text: String) {
         mutableState.update { it.copy(draft = text, error = null, detail = null) }
+    }
+
+    fun addFiles(sources: List<FileSource>) {
+        if (sources.isEmpty()) return
+        activeAddCalls += 1
+        mutableState.update { it.copy(addingFiles = true) }
+        viewModelScope.launch {
+            try {
+                addFilesMutex.withLock {
+                    for (source in sources) {
+                        if (mutableState.value.draftFiles.size >= 5) {
+                            setChatError(ChatError.TOO_MANY_FILES)
+                            break
+                        }
+                        when (val added = files.add(source)) {
+                            is AddedFile.Ready -> mutableState.update { it.copy(draftFiles = it.draftFiles + added.file) }
+                            AddedFile.TooLarge -> setChatError(ChatError.FILE_TOO_LARGE)
+                            AddedFile.Empty -> setChatError(ChatError.FILE_EMPTY)
+                            AddedFile.Failed -> setChatError(ChatError.FILE_FAILED)
+                        }
+                    }
+                }
+            } finally {
+                activeAddCalls -= 1
+                if (activeAddCalls == 0) mutableState.update { it.copy(addingFiles = false) }
+            }
+        }
+    }
+
+    private fun setChatError(error: ChatError) {
+        mutableState.update { it.copy(error = error, detail = null) }
+    }
+
+    fun removeDraftFile(id: String) {
+        if (mutableState.value.draftFiles.none { it.id == id }) return
+        mutableState.update { it.copy(draftFiles = it.draftFiles.filterNot { file -> file.id == id }) }
+        viewModelScope.launch { files.delete(id) }
     }
 
     fun setOpen(open: Boolean) {
@@ -170,6 +219,7 @@ class ChatViewModel(
         val current = mutableState.value
         if (index !in current.conversation.queued.indices) return
         if (queuePostInFlight && index == 0) return
+        val removed = current.conversation.queued[index]
         val conversation = current.conversation.copy(
             queued = current.conversation.queued.toMutableList().apply { removeAt(index) },
             outgoingId = if (index == 0) null else current.conversation.outgoingId
@@ -184,16 +234,18 @@ class ChatViewModel(
             )
         }
         if (index == 0) retryWakeUp?.complete(Unit)
-        viewModelScope.launch { saveCurrent() }
+        viewModelScope.launch {
+            if (saveCurrent()) removed.files.forEach { files.delete(it.id) }
+        }
     }
 
     fun send() {
         val current = mutableState.value
-        if (!current.loaded) return
+        if (!current.loaded || current.addingFiles) return
         val message = current.draft.trim()
         val hasQueued = current.conversation.queued.isNotEmpty()
 
-        if (message.isEmpty()) {
+        if (message.isEmpty() && current.draftFiles.isEmpty()) {
             if (!current.sending && (hasQueued || current.conversation.pendingJobId != null)) {
                 startWorker()
             } else {
@@ -210,12 +262,13 @@ class ChatViewModel(
             return
         }
         val conversation = current.conversation.copy(
-            queued = current.conversation.queued + message
+            queued = current.conversation.queued + QueuedMessage(message, current.draftFiles)
         )
         mutableState.update {
             it.copy(
                 conversation = conversation,
                 draft = "",
+                draftFiles = emptyList(),
                 error = null,
                 detail = null
             )
@@ -266,7 +319,10 @@ class ChatViewModel(
                         queuePostInFlight = false
                     }
                     when (outcome) {
-                        PostOutcome.ACCEPTED -> if (!saveCurrent()) break
+                        PostOutcome.ACCEPTED -> {
+                            if (!saveCurrent()) break
+                            message.files.forEach { files.delete(it.id) }
+                        }
                         PostOutcome.RETRY -> {
                             val afterResult = mutableState.value.conversation
                             if (afterResult.queued.firstOrNull() == message &&
@@ -287,15 +343,31 @@ class ChatViewModel(
         }
     }
 
-    private suspend fun postMessage(message: String, messageId: String): PostOutcome {
+    private suspend fun postMessage(message: QueuedMessage, messageId: String): PostOutcome {
+        for (file in message.files) {
+            when (val result = fileSender.send(file)) {
+                is ApiResult.Success -> Unit
+                ApiResult.Offline -> {
+                    mutableState.update { it.copy(offline = true, error = null, detail = null) }
+                    return PostOutcome.RETRY
+                }
+                is ApiResult.Refused -> return refusedOutcome(result, fileUpload = true)
+            }
+        }
         val current = mutableState.value
-        val body = JsonObject(
-            mapOf(
-                "message" to JsonPrimitive(message),
-                "new_conversation" to JsonPrimitive(current.conversation.startNew),
-                "message_id" to JsonPrimitive(messageId)
+        val fields = mutableMapOf<String, JsonElement>(
+            "message" to JsonPrimitive(message.text),
+            "new_conversation" to JsonPrimitive(current.conversation.startNew),
+            "message_id" to JsonPrimitive(messageId)
+        )
+        if (message.files.isNotEmpty()) {
+            fields["files"] = JsonArray(
+                message.files.map { file ->
+                    JsonObject(mapOf("id" to JsonPrimitive(file.id), "name" to JsonPrimitive(file.name), "size" to JsonPrimitive(file.size)))
+                }
             )
-        ).toString()
+        }
+        val body = JsonObject(fields).toString()
         return when (val result = client.post("/v1/chat/$bot", body)) {
             is ApiResult.Success -> {
                 val started = parseJobStarted(result.body)
@@ -315,7 +387,7 @@ class ChatViewModel(
                         val conversation = latest.copy(
                             queued = latest.queued.drop(1),
                             outgoingId = null
-                        ).withMessage(ChatMessage(Author.USER, message)).copy(
+                        ).withMessage(ChatMessage(Author.USER, message.text, files = message.files)).copy(
                             pendingJobId = started.jobId,
                             startNew = false
                         )
@@ -335,18 +407,22 @@ class ChatViewModel(
                 mutableState.update { it.copy(offline = true, error = null, detail = null) }
                 PostOutcome.RETRY
             }
-            is ApiResult.Refused -> {
-                val retry = result.status == 409 || result.status == 429 || result.status in 500..599
-                mutableState.update {
-                    it.copy(
-                        offline = false,
-                        error = postError(result),
-                        detail = result.detail.ifEmpty { null }
-                    )
-                }
-                if (retry) PostOutcome.RETRY else PostOutcome.STOP
-            }
+            is ApiResult.Refused -> refusedOutcome(result, fileUpload = false)
         }
+    }
+
+    private fun refusedOutcome(result: ApiResult.Refused, fileUpload: Boolean): PostOutcome {
+        val retry = result.status == 409 || result.status == 429 || result.status in 500..599 ||
+            (!fileUpload && result.status == 404 && result.detail == "unknown file")
+        val error = when {
+            fileUpload && result.status == 0 && result.detail == "file missing" -> ChatError.FILE_FAILED
+            fileUpload && result.status == 413 -> ChatError.FILE_TOO_LARGE
+            else -> postError(result)
+        }
+        mutableState.update {
+            it.copy(offline = false, error = error, detail = result.detail.ifEmpty { null })
+        }
+        return if (retry) PostOutcome.RETRY else PostOutcome.STOP
     }
 
     private suspend fun waitForRetry() {

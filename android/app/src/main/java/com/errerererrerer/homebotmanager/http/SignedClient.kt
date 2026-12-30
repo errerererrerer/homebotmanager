@@ -22,6 +22,15 @@ class SignedClient(
     suspend fun post(path: String, json: String): ApiResult =
         send("POST", path, json.toByteArray(Charsets.UTF_8), KeyRole.DEVICE)
 
+    suspend fun postBytes(path: String, body: ByteArray): ApiResult =
+        send(
+            "POST",
+            path,
+            body,
+            KeyRole.DEVICE,
+            extraHeaders = mapOf("Content-Type" to "application/octet-stream")
+        )
+
     suspend fun approvalSignature(): Signature? = try {
         withContext(dispatcher) {
             keys.signature(KeyRole.APPROVAL)
@@ -42,7 +51,8 @@ class SignedClient(
         path: String,
         body: ByteArray,
         role: KeyRole,
-        suppliedSignature: Signature? = null
+        suppliedSignature: Signature? = null,
+        extraHeaders: Map<String, String> = emptyMap()
     ): ApiResult {
         val headers = try {
             val signature = suppliedSignature
@@ -58,6 +68,6 @@ class SignedClient(
         } catch (_: ProviderException) {
             return ApiResult.Refused(0, "signing failed")
         }
-        return transport.send(method, path, headers, body)
+        return transport.send(method, path, headers + extraHeaders, body)
     }
 }

@@ -52,7 +52,7 @@ class ChatModelsTest {
             ),
             pendingJobId = "job-123",
             startNew = true,
-            queued = listOf("next message"),
+            queued = listOf(QueuedMessage("next message")),
             outgoingId = "a".repeat(32)
         )
 
@@ -61,7 +61,7 @@ class ChatModelsTest {
 
         assertEquals(conversation, decoded)
         assertEquals(accentedText, decoded?.messages?.first()?.text)
-        assertEquals(listOf("next message"), decoded?.queued)
+        assertEquals(listOf(QueuedMessage("next message")), decoded?.queued)
         assertEquals("a".repeat(32), decoded?.outgoingId)
     }
 
@@ -72,7 +72,7 @@ class ChatModelsTest {
         )
 
         assertEquals(Conversation(), decoded)
-        assertEquals(emptyList<String>(), decoded?.queued)
+        assertEquals(emptyList<QueuedMessage>(), decoded?.queued)
         assertEquals(null, decoded?.outgoingId)
     }
 
@@ -82,8 +82,8 @@ class ChatModelsTest {
             "{\"messages\":[],\"pendingJobId\":null,\"startNew\":false,\"queued\":[\"next message\"]}"
         )
 
-        assertEquals(Conversation(queued = listOf("next message")), decoded)
-        assertEquals(listOf("next message"), decoded?.queued)
+        assertEquals(Conversation(queued = listOf(QueuedMessage("next message"))), decoded)
+        assertEquals(listOf(QueuedMessage("next message")), decoded?.queued)
         assertEquals(null, decoded?.outgoingId)
     }
 
@@ -121,7 +121,7 @@ class ChatModelsTest {
                 messages = listOf(ChatMessage(Author.USER, "old")),
                 pendingJobId = "job",
                 startNew = true,
-                queued = listOf("next"),
+                queued = listOf(QueuedMessage("next")),
                 outgoingId = "out"
             ),
             decoded
@@ -141,7 +141,7 @@ class ChatModelsTest {
             ),
             pendingJobId = "job",
             startNew = true,
-            queued = listOf("next"),
+            queued = listOf(QueuedMessage("next")),
             outgoingId = "out",
             lastRemoteId = 42L,
             unread = 7
@@ -192,7 +192,7 @@ class ChatModelsTest {
             messages = oldMessages,
             pendingJobId = "job",
             startNew = true,
-            queued = listOf("next"),
+            queued = listOf(QueuedMessage("next")),
             outgoingId = "out",
             lastRemoteId = 10L
         )
@@ -205,7 +205,7 @@ class ChatModelsTest {
         assertEquals(13L, updated.lastRemoteId)
         assertEquals("job", updated.pendingJobId)
         assertEquals(true, updated.startNew)
-        assertEquals(listOf("next"), updated.queued)
+        assertEquals(listOf(QueuedMessage("next")), updated.queued)
         assertEquals("out", updated.outgoingId)
         assertEquals(2, updated.unread)
     }
@@ -245,5 +245,47 @@ class ChatModelsTest {
 
         assertEquals(121, updated.unread)
         assertEquals(100, updated.messages.size)
+    }
+
+    @Test
+    fun decodeConversationReadsLegacyAndMixedQueuedMessages() {
+        val decoded = decodeConversation(
+            "{\"queued\":[\"old\",{\"text\":\"new\",\"files\":[{\"id\":\"0123456789abcdef0123456789abcdef\",\"name\":\"report.pdf\",\"size\":12}]}]}"
+        )
+
+        assertEquals(
+            listOf(
+                QueuedMessage("old"),
+                QueuedMessage(
+                    "new",
+                    listOf(ChatFile("0123456789abcdef0123456789abcdef", "report.pdf", 12L))
+                )
+            ),
+            decoded?.queued
+        )
+    }
+
+    @Test
+    fun conversationJsonRoundTripPreservesFiles() {
+        val file = ChatFile("0123456789abcdef0123456789abcdef", "report.pdf", 123L)
+        val conversation = Conversation(
+            messages = listOf(ChatMessage(Author.USER, "with file", files = listOf(file))),
+            queued = listOf(QueuedMessage("next", listOf(file)))
+        )
+
+        val decoded = decodeConversation(encodeConversation(conversation))
+
+        assertEquals(conversation, decoded)
+        assertEquals(listOf(file), decoded?.messages?.single()?.files)
+        assertEquals(listOf(file), decoded?.queued?.single()?.files)
+    }
+
+    @Test
+    fun decodeConversationDefaultsMessageFilesToEmpty() {
+        val decoded = decodeConversation(
+            "{\"messages\":[{\"author\":\"USER\",\"text\":\"old\"}]}"
+        )
+
+        assertEquals(emptyList<ChatFile>(), decoded?.messages?.single()?.files)
     }
 }

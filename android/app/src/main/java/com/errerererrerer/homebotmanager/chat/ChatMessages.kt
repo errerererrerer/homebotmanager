@@ -70,9 +70,12 @@ internal fun MessageBubble(message: ChatMessage) {
                         }
                     }
                 }
-                SelectionContainer {
-                    Text(text = message.text)
+                if (message.text.isNotEmpty()) {
+                    SelectionContainer {
+                        Text(text = message.text)
+                    }
                 }
+                MessageFileNames(message.files)
                 if (isUser && message.origin == Origin.APP) {
                     Text(
                         text = stringResource(R.string.chat_delivered),
@@ -86,7 +89,7 @@ internal fun MessageBubble(message: ChatMessage) {
 
 @Composable
 internal fun QueuedBubble(
-    queuedMessage: String,
+    queuedMessage: QueuedMessage,
     onRemove: () -> Unit
 ) {
     Row(
@@ -102,9 +105,12 @@ internal fun QueuedBubble(
                 modifier = Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                SelectionContainer {
-                    Text(text = queuedMessage)
+                if (queuedMessage.text.isNotEmpty()) {
+                    SelectionContainer {
+                        Text(text = queuedMessage.text)
+                    }
                 }
+                MessageFileNames(queuedMessage.files)
                 Text(
                     text = stringResource(R.string.chat_queued_waiting),
                     style = MaterialTheme.typography.bodySmall
@@ -124,6 +130,10 @@ private fun chatErrorText(error: ChatError, detail: String?): Int = when (error)
     ChatError.EMPTY -> R.string.chat_error_empty
     ChatError.TOO_LONG -> R.string.chat_error_too_long
     ChatError.QUEUE_FULL -> R.string.chat_error_queue_full
+    ChatError.TOO_MANY_FILES -> R.string.chat_error_too_many_files
+    ChatError.FILE_TOO_LARGE -> R.string.chat_error_file_too_large
+    ChatError.FILE_EMPTY -> R.string.chat_error_file_empty
+    ChatError.FILE_FAILED -> R.string.chat_error_file_failed
     ChatError.GROUP_RUNNING -> R.string.chat_error_group_running
     ChatError.BOT_BUSY -> R.string.chat_error_bot_busy
     ChatError.STATE_UNKNOWN -> R.string.chat_error_state_unknown
@@ -140,7 +150,7 @@ private fun chatErrorText(error: ChatError, detail: String?): Int = when (error)
 @Composable
 internal fun ChatMessageList(
     messages: List<ChatMessage>,
-    queued: List<String>,
+    queued: List<QueuedMessage>,
     showProgress: Boolean,
     offline: Boolean,
     errorState: ChatError?,

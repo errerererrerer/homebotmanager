@@ -250,6 +250,7 @@ private fun HomeContent(
                         statusState.status?.groupRunning
                     },
                     unreadByBot = unreadByBot,
+                    photos = statusState.status?.photos,
                     requestedBot = (noticeTarget as? NoticeTarget.Chat)?.bot,
                     onRequestHandled = { container.noticeTarget.value = null },
                     modifier = Modifier.weight(1f)

@@ -10,6 +10,10 @@ note_aside = ""
 approvals = false
 # Optional local model server address, for example http://127.0.0.1:8090, used to show tokens per second.
 model_url = ""
+# Empty uses the PC path; otherwise set the absolute folder visible to the bot.
+bot_home = ""
+# Whether bots can see photos.
+photos = false
 
 # Bot endpoints and their display labels.
 [[bots]]

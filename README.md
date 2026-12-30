@@ -60,6 +60,45 @@ To use the full example, copy `homebotmanager/settings.example.toml` to `~/.conf
 
 Missing required fields, invalid values or types, missing files, and relative paths are rejected with a configuration error.
 
+```toml
+# Required server and directory settings.
+host = "127.0.0.1"
+port = 8650
+bots_dir = "/absolute/path/to/bots"
+state_dir = "/absolute/path/to/state"
+
+# Optional message prefixes and approval queue control.
+note_prefix = ""
+note_aside = ""
+approvals = false
+# Optional local model server address, for example http://127.0.0.1:8090, used to show tokens per second.
+model_url = ""
+# Empty uses the PC path; otherwise set the absolute folder visible to the bot.
+bot_home = ""
+# Whether bots can see photos.
+photos = false
+
+# Bot endpoints and their display labels.
+[[bots]]
+name = "bot-one"
+port = 8642
+label = "Bot one"
+
+[[bots]]
+name = "bot-two"
+port = 8643
+label = "Bot two"
+
+# The first model command item must be an executable absolute path.
+[[models]]
+id = "example"
+label = "Example model"
+service = "example-server"
+command = ["/absolute/path/to/example-model.sh", "example"]
+running_bots = ["bot-one"]
+stopped_bots = ["bot-two"]
+```
+
 | Field | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `host` | Yes | None | Must be `127.0.0.1`. |
@@ -70,6 +109,8 @@ Missing required fields, invalid values or types, missing files, and relative pa
 | `note_aside` | No | `""` | Prefix for asides visible only to the bot. |
 | `approvals` | No | `true` | Enables approval queue status and routes; `false` hides them. |
 | `model_url` | No | `""` | Optional local model server address, for example `http://127.0.0.1:8090`, used to show tokens per second. |
+| `bot_home` | No | `""` | Empty uses the PC path; otherwise an absolute folder under which the bot sees its own `<bots_dir>/<bot>` directory, such as `/opt/data` in the container. |
+| `photos` | No | `false` | Whether bots can see photos; `/v1/status` returns this value. |
 | `bots` | No | Built-in five bots | Array of `[[bots]]` tables; omission uses the built-in defaults. |
 | `models` | No | None | Array of `[[models]]` tables; omission disables model switching. |
 | `[[bots]].name` | Yes | None | Unique bot name matching the validated name rules. |
@@ -145,7 +186,10 @@ Use Unpair phone in Status or run `.venv/bin/python -m homebotmanager revoke <id
 | `GET` | `/v1/approvals` | List orders waiting for approval. |
 | `POST` | `/v1/approvals/{id}` | Save an `approve` or `reject` decision; the server does not run the order. |
 | `POST` | `/v1/notices` | Wait for phone chat and order notices with a resumable cursor. |
+| `POST` | `/v1/files/{file_id}` | Upload one raw file chunk at the required offset query parameter. |
 
+Files are at most 20 MiB, are sent in chunks, and unused files disappear after 24 hours.
+`POST /v1/chat/{bot}` accepts `files`, a list of up to 5 objects with `id`, `name` and `size`. The server moves each file to `<bots_dir>/<bot>/cache/homebotmanager/` and appends its path to the message. The file disappears after 30 days. The server and bots must run as the same user ID so the bot can read it. `/v1/status` returns `photos`.
 `/v1/notices` accepts `seen` (`null` or an object with bounded `chats` and `orders` maps) and `wait` (0-110 seconds, default 0). It returns the next `seen` cursor and notices of five kinds: `reply`, `reply_failed`, `order_waiting`, `order_finished`, and `order_lost`.
 
 `/v1/usage` also returns `plug` for the whole-computer power measurement. When another program on the PC writes the latest reading from a plug to `<state_dir>/plug.json`, the response includes that power. The UTF-8 JSON file has the form `{"watts": 183.4, "time": 1798286400}`, where `time` is epoch seconds. A reading older than 60 seconds or more than 60 seconds in the future returns `{"watts": null}`; a missing or invalid file returns `plug: null`.

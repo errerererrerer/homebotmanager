@@ -114,6 +114,7 @@ def create_router(settings: Settings, registry: BotRegistry, runner: CommandRunn
                 "queue_held": queue_held(settings.bots_dir) if settings.approvals else False,
                 "group_running": group_running(runner) if settings.approvals else None,
                 "approvals": settings.approvals,
+                "photos": settings.photos,
             }
         except OSError as exc:
             raise HTTPException(status_code=500, detail="internal error") from exc

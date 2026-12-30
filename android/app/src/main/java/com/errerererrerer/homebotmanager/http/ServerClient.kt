@@ -50,7 +50,9 @@ class ServerClient(
                 useCaches = false
                 headers.forEach { (name, value) -> setRequestProperty(name, value) }
                 if (requestMethod == "POST") {
-                    setRequestProperty("Content-Type", "application/json")
+                    if (headers.keys.none { it.equals("Content-Type", ignoreCase = true) }) {
+                        setRequestProperty("Content-Type", "application/json")
+                    }
                     doOutput = true
                     setFixedLengthStreamingMode(body.size)
                     outputStream.use { it.write(body) }

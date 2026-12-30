@@ -167,6 +167,60 @@ def test_model_url_rejects_invalid_values_without_exposing_them(config_path: Pat
     assert value not in str(exc_info.value)
 
 
+def test_file_settings_default_to_compatible_values(config_path: Path) -> None:
+    """Omitted file settings preserve paths on the PC and disable photo visibility."""
+    settings = load_settings(config_path)
+
+    assert settings.bot_home == ""
+    assert settings.photos is False
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected"),
+    [
+        ('""', ""),
+        ('"/opt/data"', "/opt/data"),
+    ],
+)
+def test_bot_home_accepts_empty_and_absolute_paths(config_path: Path, raw_value: str, expected: str) -> None:
+    """Empty text and an absolute container path are preserved exactly."""
+    _rewrite_field(config_path, "bot_home", raw_value)
+
+    assert load_settings(config_path).bot_home == expected
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "message"),
+    [
+        ('"relative/path"', "bot_home must be an absolute path"),
+        ("123", "Invalid type for bot_home: expected str"),
+    ],
+)
+def test_bot_home_rejects_invalid_values(config_path: Path, raw_value: str, message: str) -> None:
+    """Relative paths and non-text values are refused with field-specific errors."""
+    _rewrite_field(config_path, "bot_home", raw_value)
+
+    with pytest.raises(ValueError, match="bot_home") as exc_info:
+        load_settings(config_path)
+    assert str(exc_info.value) == message
+
+
+def test_photos_accepts_true(config_path: Path) -> None:
+    """A TOML true value enables photo visibility in settings."""
+    _rewrite_field(config_path, "photos", "true")
+
+    assert load_settings(config_path).photos is True
+
+
+def test_photos_rejects_text(config_path: Path) -> None:
+    """Text cannot enable photo visibility and produces the standard type error."""
+    _rewrite_field(config_path, "photos", '"true"')
+
+    with pytest.raises(ValueError, match="photos") as exc_info:
+        load_settings(config_path)
+    assert str(exc_info.value) == "Invalid type for photos: expected bool"
+
+
 @pytest.mark.parametrize(
     ("field", "raw_value", "expected"),
     [
