@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.18.0] - 2027-01-01
+
+New look and a conversation list.
+
+### Added
+
+- A new light and dark appearance that follows the phone setting
+- The chat tab opens with a list of conversations: the last message, its time and the number of unread messages. A tap opens the conversation
+
+### Changed
+
+- Status, Usage, Orders, Settings and pairing are arranged in cards
+- Bot answers use the full width of the screen, and the message field has the file and send buttons inside
+- The processor load of all cores fits on the screen in four columns
+
 ## [0.17.0] - 2026-12-31
 
 Response statistics and plan history.

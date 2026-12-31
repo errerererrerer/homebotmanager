@@ -3,6 +3,7 @@ package com.errerererrerer.roost.language
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
@@ -16,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.errerererrerer.roost.R
 
@@ -38,7 +40,10 @@ fun LanguageSelector(
                 text = stringResource(R.string.language_label),
                 modifier = Modifier.weight(1f)
             )
-            TextButton(onClick = { expanded = true }) {
+            TextButton(
+                onClick = { expanded = true },
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Text(text = languageManager.languageName(context, current))
             }
         }

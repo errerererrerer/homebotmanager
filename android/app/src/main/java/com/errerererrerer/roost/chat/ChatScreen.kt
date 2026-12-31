@@ -1,21 +1,27 @@
 package com.errerererrerer.roost.chat
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryScrollableTabRow
-import androidx.compose.material3.Tab
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -24,10 +30,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -37,7 +44,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.errerererrerer.roost.AppContainer
 import com.errerererrerer.roost.R
-import com.errerererrerer.roost.home.ConfirmDialog
 import com.errerererrerer.roost.notices.Notifier
 import com.errerererrerer.roost.pairing.Pairing
 import com.errerererrerer.roost.status.BotEntry
@@ -64,46 +70,28 @@ fun ChatScreen(
     pairing: Pairing,
     container: AppContainer,
     bots: List<BotEntry>,
+    summaries: Map<String, ChatSummary>,
+    bot: String?,
+    onOpenBot: (String) -> Unit,
     groupRunning: Boolean? = null,
     photos: Boolean? = null,
-    unreadByBot: Map<String, Int> = emptyMap(),
-    requestedBot: String? = null,
-    onRequestHandled: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val selectedBot = rememberSaveable { mutableStateOf<String?>(null) }
-    val bot = selectBot(bots, selectedBot.value, requestedBot)
-    LaunchedEffect(bot) {
-        if (selectedBot.value != bot) {
-            selectedBot.value = bot
-        }
-    }
-    LaunchedEffect(bots, requestedBot) {
-        val requested = requestedBot
-        if (requested == null || bots.isEmpty()) return@LaunchedEffect
-        if (bots.any { it.name == requested }) {
-            selectedBot.value = requested
-        }
-        onRequestHandled()
-    }
     if (bot == null) {
-        Column(modifier = modifier.fillMaxSize().imePadding()) {
-            Text(
-                text = stringResource(R.string.chat_no_bots),
-                modifier = Modifier.padding(16.dp)
-            )
-        }
+        ChatListScreen(
+            bots = bots,
+            summaries = summaries,
+            onOpenBot = onOpenBot,
+            modifier = modifier
+        )
     } else {
         key(bot) {
             ChatConversation(
                 pairing = pairing,
                 container = container,
-                bots = bots,
                 bot = bot,
-                onSelectBot = { selectedBot.value = it },
                 groupRunning = groupRunning,
                 photos = photos,
-                unreadByBot = unreadByBot,
                 modifier = modifier
             )
         }
@@ -111,94 +99,85 @@ fun ChatScreen(
 }
 
 @Composable
-private fun NewConversationDialog(
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    ConfirmDialog(
-        title = R.string.chat_new_conversation_title,
-        message = R.string.chat_new_conversation_message,
-        confirm = R.string.chat_new_conversation_confirm,
-        onConfirm = onConfirm,
-        onDismiss = onDismiss
-    )
-}
-
-@Composable
 private fun MessageInput(
     draft: String,
     loaded: Boolean,
-    sending: Boolean,
     draftFiles: List<ChatFile>,
     addingFiles: Boolean,
     photos: Boolean?,
     onDraftChange: (String) -> Unit,
     onAddFiles: (List<FileSource>) -> Unit,
     onRemoveFile: (String) -> Unit,
-    onSend: () -> Unit,
-    onNewConversation: () -> Unit
+    onSend: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        DraftFiles(
-            files = draftFiles,
-            adding = addingFiles,
-            photos = photos,
-            onRemove = onRemoveFile
-        )
-        Row(
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(26.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
             modifier = Modifier.fillMaxWidth().padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedTextField(
+            Box(modifier = Modifier.padding(horizontal = 8.dp)) {
+                DraftFiles(
+                    files = draftFiles,
+                    adding = addingFiles,
+                    photos = photos,
+                    onRemove = onRemoveFile
+                )
+            }
+            BasicTextField(
                 value = draft,
                 onValueChange = onDraftChange,
-                modifier = Modifier.weight(1f),
-                placeholder = { Text(text = stringResource(R.string.chat_placeholder)) },
-                maxLines = 4
-            )
-            AttachFilesButton(onAddFiles = onAddFiles)
-            Button(
-                onClick = onSend,
-                enabled = loaded && !addingFiles
-            ) {
-                Text(text = stringResource(R.string.chat_send))
-            }
-        }
-        TextButton(
-            onClick = onNewConversation,
-            enabled = loaded && !sending,
-            modifier = Modifier.padding(horizontal = 8.dp)
-        ) {
-            Text(text = stringResource(R.string.chat_new_conversation))
-        }
-    }
-}
-
-@Composable
-private fun BotTabs(
-    bots: List<BotEntry>,
-    bot: String,
-    unreadByBot: Map<String, Int>,
-    onSelectBot: (String) -> Unit
-) {
-    PrimaryScrollableTabRow(
-        selectedTabIndex = bots.indexOfFirst { it.name == bot }
-    ) {
-        bots.forEach { item ->
-            Tab(
-                selected = item.name == bot,
-                onClick = { onSelectBot(item.name) },
-                text = {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 8.dp),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    color = MaterialTheme.colorScheme.onSurface
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                maxLines = 6,
+                decorationBox = { innerTextField ->
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.TopStart
                     ) {
-                        Text(text = item.label)
-                        UnreadBadge(count = unreadByBot[item.name] ?: 0)
+                        if (draft.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.chat_placeholder),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        innerTextField()
                     }
                 }
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AttachFilesButton(onAddFiles = onAddFiles)
+                FilledIconButton(
+                    onClick = onSend,
+                    enabled = loaded && !addingFiles,
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_send),
+                        contentDescription = stringResource(R.string.chat_send)
+                    )
+                }
+            }
         }
     }
 }
@@ -242,18 +221,14 @@ private fun ScrollToNewMessages(
 private fun ChatConversation(
     pairing: Pairing,
     container: AppContainer,
-    bots: List<BotEntry>,
     bot: String,
-    onSelectBot: (String) -> Unit,
     groupRunning: Boolean?,
     photos: Boolean?,
-    unreadByBot: Map<String, Int>,
     modifier: Modifier
 ) {
     val viewModel: ChatViewModel = chatViewModel(pairing, bot, container)
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
-    val showNewConversationDialog = remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val notifier = remember(context, container.languageManager) {
@@ -305,12 +280,6 @@ private fun ChatConversation(
     )
 
     Column(modifier = modifier.fillMaxSize().imePadding()) {
-        BotTabs(
-            bots = bots,
-            bot = bot,
-            unreadByBot = unreadByBot,
-            onSelectBot = onSelectBot
-        )
         ChatMessageList(
             messages = messages,
             queued = queued,
@@ -332,25 +301,13 @@ private fun ChatConversation(
         MessageInput(
             draft = state.draft,
             loaded = state.loaded,
-            sending = state.sending,
             draftFiles = state.draftFiles,
             addingFiles = state.addingFiles,
             photos = photos,
             onDraftChange = viewModel::setDraft,
             onAddFiles = viewModel::addFiles,
             onRemoveFile = viewModel::removeDraftFile,
-            onSend = viewModel::send,
-            onNewConversation = { showNewConversationDialog.value = true }
-        )
-    }
-
-    if (showNewConversationDialog.value) {
-        NewConversationDialog(
-            onConfirm = {
-                showNewConversationDialog.value = false
-                viewModel.newConversation()
-            },
-            onDismiss = { showNewConversationDialog.value = false }
+            onSend = viewModel::send
         )
     }
 }

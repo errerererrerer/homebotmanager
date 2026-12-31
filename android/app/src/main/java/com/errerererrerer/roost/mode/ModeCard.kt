@@ -12,10 +12,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.errerererrerer.roost.R
 import com.errerererrerer.roost.status.ModelInfo
+import com.errerererrerer.roost.status.modelStateColorRole
+import com.errerererrerer.roost.status.stateRoleColor
+import com.errerererrerer.roost.status.statusBelowName
+import com.errerererrerer.roost.theme.SecondaryButton
+import com.errerererrerer.roost.theme.StateLabel
 
 @Composable
 fun ModeCard(
@@ -32,39 +38,14 @@ fun ModeCard(
         modifier = modifier.padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = stringResource(R.string.mode_title),
-            style = MaterialTheme.typography.titleMedium
-        )
         models.forEach { model ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = modeLabel(models, model.id))
-                    val modelState = model.state
-                    if (modelState != null) {
-                        Text(
-                            text = stringResource(modelStateText(modelState)),
-                            color = when (modelState) {
-                                "active" -> MaterialTheme.colorScheme.primary
-                                "inactive" -> MaterialTheme.colorScheme.onSurfaceVariant
-                                else -> MaterialTheme.colorScheme.error
-                            },
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-                if (currentMode != model.id) {
-                    TextButton(
-                        onClick = { onSwitch(model.id) },
-                        enabled = !busy
-                    ) {
-                        Text(text = stringResource(R.string.mode_confirm))
-                    }
-                }
-            }
+            ModelRow(
+                model = model,
+                models = models,
+                currentMode = currentMode,
+                busy = busy,
+                onSwitch = onSwitch
+            )
         }
         when (state) {
             ModeState.Idle -> Unit
@@ -118,6 +99,60 @@ fun ModeCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ModelRow(
+    model: ModelInfo,
+    models: List<ModelInfo>,
+    currentMode: String,
+    busy: Boolean,
+    onSwitch: (String) -> Unit
+) {
+    val modelState = model.state
+    val fontScale = LocalConfiguration.current.fontScale
+    val stateBelowName = statusBelowName(fontScale)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = modeLabel(models, model.id),
+                    modifier = Modifier.weight(1f)
+                )
+                if (!stateBelowName) {
+                    ModelStateLabel(modelState)
+                }
+            }
+            if (stateBelowName) {
+                ModelStateLabel(modelState)
+            }
+        }
+        if (currentMode != model.id) {
+            SecondaryButton(
+                text = stringResource(R.string.mode_confirm),
+                onClick = { onSwitch(model.id) },
+                enabled = !busy
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModelStateLabel(state: String?) {
+    if (state != null) {
+        StateLabel(
+            text = stringResource(modelStateText(state)),
+            color = stateRoleColor(modelStateColorRole(state))
+        )
     }
 }
 

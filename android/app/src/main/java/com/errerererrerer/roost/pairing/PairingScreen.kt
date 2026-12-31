@@ -4,8 +4,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +24,7 @@ import com.errerererrerer.roost.R
 import com.errerererrerer.roost.language.LanguageManager
 import com.errerererrerer.roost.language.LanguageOption
 import com.errerererrerer.roost.language.LanguageSelector
+import com.errerererrerer.roost.theme.RoostCard
 
 @Composable
 fun PairingScreen(
@@ -32,49 +37,55 @@ fun PairingScreen(
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier.fillMaxSize().imePadding()
     ) {
-        LanguageSelector(
-            languageManager = languageManager,
-            onSelect = onLanguageChange,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Text(
-            text = stringResource(R.string.not_paired),
-            style = MaterialTheme.typography.headlineSmall
-        )
-        OutlinedTextField(
-            value = state.address,
-            onValueChange = onAddressChange,
-            label = { Text(text = stringResource(R.string.server_address)) },
-            placeholder = { Text(text = stringResource(R.string.server_address_placeholder)) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = state.code,
-            onValueChange = onCodeChange,
-            label = { Text(text = stringResource(R.string.pairing_code)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Button(
-            onClick = onPair,
-            enabled = !state.busy,
-            modifier = Modifier.fillMaxWidth()
+        Column(
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(text = stringResource(R.string.pair))
-        }
-        if (state.busy) {
-            CircularProgressIndicator()
-        }
-        state.error?.let { error ->
-            Text(
-                text = stringResource(errorText(error)),
-                color = MaterialTheme.colorScheme.error
+            LanguageSelector(
+                languageManager = languageManager,
+                onSelect = onLanguageChange,
+                modifier = Modifier.fillMaxWidth()
             )
+            Text(
+                text = stringResource(R.string.not_paired),
+                style = MaterialTheme.typography.headlineSmall
+            )
+            RoostCard {
+                OutlinedTextField(
+                    value = state.address,
+                    onValueChange = onAddressChange,
+                    label = { Text(text = stringResource(R.string.server_address)) },
+                    placeholder = { Text(text = stringResource(R.string.server_address_placeholder)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = state.code,
+                    onValueChange = onCodeChange,
+                    label = { Text(text = stringResource(R.string.pairing_code)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = onPair,
+                    enabled = !state.busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Text(text = stringResource(R.string.pair))
+                }
+                if (state.busy) {
+                    CircularProgressIndicator()
+                }
+                state.error?.let { error ->
+                    Text(
+                        text = stringResource(errorText(error)),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
         }
     }
 }

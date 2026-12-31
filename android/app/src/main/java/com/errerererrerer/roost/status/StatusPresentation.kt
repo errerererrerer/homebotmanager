@@ -1,5 +1,8 @@
 package com.errerererrerer.roost.status
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import com.errerererrerer.roost.DurationParts
 import com.errerererrerer.roost.R
 import com.errerererrerer.roost.durationParts
@@ -22,6 +25,40 @@ fun doneGroups(order: PlanOrder): Int = order.groups.count { it.state == "done" 
 fun visibleRound(round: Int?): Int? = if (round != null && round > 0) round else null
 
 fun statusBelowName(fontScale: Float): Boolean = fontScale >= 1.3f
+
+internal enum class StateColorRole {
+    PRIMARY,
+    TERTIARY,
+    ERROR,
+    ON_SURFACE_VARIANT
+}
+
+internal fun botStateColorRole(state: String?): StateColorRole = when (state) {
+    "running" -> StateColorRole.TERTIARY
+    "unresponsive" -> StateColorRole.ERROR
+    else -> StateColorRole.ON_SURFACE_VARIANT
+}
+
+internal fun modelStateColorRole(state: String?): StateColorRole = when (state) {
+    "active" -> StateColorRole.TERTIARY
+    "inactive" -> StateColorRole.ON_SURFACE_VARIANT
+    else -> StateColorRole.ERROR
+}
+
+internal fun planStateColorRole(state: String?): StateColorRole = when (state) {
+    "done" -> StateColorRole.TERTIARY
+    "running" -> StateColorRole.PRIMARY
+    "rejected", "stopped" -> StateColorRole.ERROR
+    else -> StateColorRole.ON_SURFACE_VARIANT
+}
+
+@Composable
+internal fun stateRoleColor(role: StateColorRole): Color = when (role) {
+    StateColorRole.PRIMARY -> MaterialTheme.colorScheme.primary
+    StateColorRole.TERTIARY -> MaterialTheme.colorScheme.tertiary
+    StateColorRole.ERROR -> MaterialTheme.colorScheme.error
+    StateColorRole.ON_SURFACE_VARIANT -> MaterialTheme.colorScheme.onSurfaceVariant
+}
 
 data class ExpectedEndPresentation(
     val epochSeconds: Long,

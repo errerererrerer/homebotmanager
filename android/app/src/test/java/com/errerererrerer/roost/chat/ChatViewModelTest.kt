@@ -1255,6 +1255,50 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun summaryEmitsOnlySummaryChanges() = runTest {
+        useChatTestMain()
+        val transport = ChatTestTransport()
+        val first = ChatMessage(Author.USER, "first")
+        val last = ChatMessage(Author.BOT, "last")
+        val store = ChatTestStore(Conversation(messages = listOf(first, last), unread = 2))
+        val viewModel = makeChatViewModel(transport, store)
+        runCurrent()
+        val values = mutableListOf<ChatSummary>()
+        val collector = launch { viewModel.summary.toList(values) }
+        runCurrent()
+        assertEquals(listOf(ChatSummary(last, 2, true)), values)
+
+        viewModel.setDraft("changed")
+        runCurrent()
+        assertEquals(listOf(ChatSummary(last, 2, true)), values)
+
+        viewModel.setOpen(true)
+        runCurrent()
+        assertEquals(
+            listOf(ChatSummary(last, 2, true), ChatSummary(last, 0, true)),
+            values
+        )
+
+        transport.responses += ApiResult.Success(
+            remoteBody(2L, false, remoteMessage("bot", "new message"))
+        )
+        val watcher = launch { viewModel.watchRemote() }
+        runCurrent()
+        val remote = ChatMessage(Author.BOT, "new message", Origin.TELEGRAM, 1L)
+        assertEquals(
+            listOf(
+                ChatSummary(last, 2, true),
+                ChatSummary(last, 0, true),
+                ChatSummary(remote, 0, true)
+            ),
+            values
+        )
+        watcher.cancel()
+        collector.cancel()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun setOpenSaveFailureKeepsZeroAndReportsServer() = runTest {
         useChatTestMain()
         val transport = ChatTestTransport()

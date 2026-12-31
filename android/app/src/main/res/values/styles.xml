@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="roost_background">#FAF8F3</color>
+    <color name="roost_card">#FFFFFF</color>
+    <color name="roost_bubble">#EFEBE1</color>
+    <color name="roost_text">#1F1D1A</color>
+    <color name="roost_text_secondary">#666157</color>
+    <color name="roost_outline">#E2DCCF</color>
+    <color name="roost_primary">#AF4F2B</color>
+    <color name="roost_on_primary">#FFFFFF</color>
+    <color name="roost_tertiary">#2F6B4A</color>
+    <color name="roost_error">#B3261E</color>
+
+    <style name="Theme.Roost" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/roost_background</item>
+        <item name="android:colorBackground">@color/roost_background</item>
+        <item name="android:statusBarColor">@color/roost_background</item>
+        <item name="android:navigationBarColor">@color/roost_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

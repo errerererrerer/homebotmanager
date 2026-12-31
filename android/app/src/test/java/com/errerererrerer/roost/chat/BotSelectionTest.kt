@@ -11,23 +11,33 @@ class BotSelectionTest {
     )
 
     @Test
+    fun returnsNullForEmptyList() {
+        assertEquals(null, selectBot(emptyList(), "bot-one"))
+    }
+
+    @Test
+    fun selectsOnlyBotWithoutSelection() {
+        assertEquals("bot-one", selectBot(listOf(bots[0]), null))
+    }
+
+    @Test
+    fun returnsListWhenThereIsNoSelection() {
+        assertEquals(null, selectBot(bots, null))
+    }
+
+    @Test
     fun keepsSelectedBotWhenItIsOnList() {
         assertEquals("bot-two", selectBot(bots, "bot-two"))
     }
 
     @Test
-    fun fallsBackToFirstBotWhenSelectedBotIsMissing() {
-        assertEquals("bot-one", selectBot(bots, "missing"))
+    fun returnsListWhenSelectedBotIsMissing() {
+        assertEquals(null, selectBot(bots, "missing"))
     }
 
     @Test
-    fun selectsFirstBotWhenThereIsNoSelection() {
-        assertEquals("bot-one", selectBot(bots, null))
-    }
-
-    @Test
-    fun returnsNullForEmptyList() {
-        assertEquals(null, selectBot(emptyList(), "bot-one"))
+    fun returnsListAfterReturnWithMultipleBots() {
+        assertEquals(null, selectBot(bots, null))
     }
 
     @Test
@@ -46,8 +56,8 @@ class BotSelectionTest {
     }
 
     @Test
-    fun fallsBackToFirstBotWhenRequestedAndSelectedBotsAreMissing() {
-        assertEquals("bot-one", selectBot(bots, "missing", "missing"))
+    fun returnsListWhenRequestedAndSelectedBotsAreMissing() {
+        assertEquals(null, selectBot(bots, "missing", "missing"))
     }
 
     @Test
@@ -61,9 +71,27 @@ class BotSelectionTest {
     }
 
     @Test
-    fun usesExistingSelectionRulesWhenRequestedBotIsNull() {
+    fun returnsListWhenOpenBotDisappearsAndTwoRemain() {
+        assertEquals(null, selectBot(bots, "bot-three"))
+    }
+
+    @Test
+    fun selectsOnlyBotWhenOpenBotDisappears() {
+        assertEquals("bot-one", selectBot(listOf(bots[0]), "bot-two"))
+    }
+
+    @Test
+    fun usesSelectionRulesWhenRequestedBotIsNull() {
         assertEquals("bot-two", selectBot(bots, "bot-two", null))
-        assertEquals("bot-one", selectBot(bots, "missing", null))
-        assertEquals("bot-one", selectBot(bots, null, null))
+        assertEquals(null, selectBot(bots, "missing", null))
+        assertEquals(null, selectBot(bots, null, null))
+    }
+
+    @Test
+    fun showsChatBottomBarForListAndSingleBot() {
+        assertEquals(true, shouldShowChatBottomBar(null, 0))
+        assertEquals(true, shouldShowChatBottomBar("bot-one", 1))
+        assertEquals(false, shouldShowChatBottomBar("bot-one", 2))
+        assertEquals(true, shouldShowChatBottomBar(null, 2))
     }
 }

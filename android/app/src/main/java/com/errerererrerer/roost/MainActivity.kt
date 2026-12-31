@@ -4,9 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -18,6 +20,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.errerererrerer.roost.R
 import com.errerererrerer.roost.home.HomeScreen
 import com.errerererrerer.roost.language.LanguageOption
 import com.errerererrerer.roost.notices.Notifier
@@ -28,6 +31,7 @@ import com.errerererrerer.roost.pairing.PairingViewModel
 import com.errerererrerer.roost.share.ShareDialog
 import com.errerererrerer.roost.share.ShareViewModel
 import com.errerererrerer.roost.share.sharedContentFromIntent
+import com.errerererrerer.roost.theme.RoostTheme
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
@@ -52,44 +56,53 @@ class MainActivity : FragmentActivity() {
         if (savedInstanceState == null) {
             readIntent(intent)
         }
-        enableEdgeToEdge()
+        val barColor = getColor(R.color.roost_background)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(barColor, barColor),
+            navigationBarStyle = SystemBarStyle.auto(barColor, barColor)
+        )
         if (savedInstanceState == null || !roostApplication.isPairingRead) {
             roostApplication.loadPairing()
         }
         setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.safeDrawingPadding()) {
-                    val status by container.pairingService.status.collectAsStateWithLifecycle()
-                    val formState by pairingViewModel.state.collectAsStateWithLifecycle()
-                    val sharedContent = shareViewModel.content.collectAsStateWithLifecycle().value
-                    when (val currentStatus = status) {
-                        PairingStatus.Loading -> CircularProgressIndicator()
-                        PairingStatus.NotPaired -> PairingScreen(
-                            languageManager = container.languageManager,
-                            onLanguageChange = ::onLanguageChange,
-                            state = formState,
-                            onAddressChange = pairingViewModel::setAddress,
-                            onCodeChange = pairingViewModel::setCode,
-                            onPair = pairingViewModel::pair
-                        )
-                        is PairingStatus.Active -> {
-                            HomeScreen(
-                                pairing = currentStatus.pairing,
+            RoostTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    Surface(modifier = Modifier.safeDrawingPadding()) {
+                        val status by container.pairingService.status.collectAsStateWithLifecycle()
+                        val formState by pairingViewModel.state.collectAsStateWithLifecycle()
+                        val sharedContent = shareViewModel.content.collectAsStateWithLifecycle().value
+                        when (val currentStatus = status) {
+                            PairingStatus.Loading -> CircularProgressIndicator()
+                            PairingStatus.NotPaired -> PairingScreen(
                                 languageManager = container.languageManager,
                                 onLanguageChange = ::onLanguageChange,
-                                container = container,
-                                activity = this@MainActivity,
-                                onUnpair = {
-                                    lifecycleScope.launch { container.unpair() }
-                                }
+                                state = formState,
+                                onAddressChange = pairingViewModel::setAddress,
+                                onCodeChange = pairingViewModel::setCode,
+                                onPair = pairingViewModel::pair
                             )
-                            if (sharedContent != null) {
-                                ShareDialog(
+                            is PairingStatus.Active -> {
+                                HomeScreen(
                                     pairing = currentStatus.pairing,
+                                    languageManager = container.languageManager,
+                                    onLanguageChange = ::onLanguageChange,
                                     container = container,
-                                    content = sharedContent,
-                                    onDone = { shareViewModel.content.value = null }
+                                    activity = this@MainActivity,
+                                    onUnpair = {
+                                        lifecycleScope.launch { container.unpair() }
+                                    }
                                 )
+                                if (sharedContent != null) {
+                                    ShareDialog(
+                                        pairing = currentStatus.pairing,
+                                        container = container,
+                                        content = sharedContent,
+                                        onDone = { shareViewModel.content.value = null }
+                                    )
+                                }
                             }
                         }
                     }

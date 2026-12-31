@@ -9,14 +9,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,7 +26,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.errerererrerer.roost.R
 import java.io.IOException
@@ -80,7 +80,10 @@ internal fun AttachFilesButton(onAddFiles: (List<FileSource>) -> Unit) {
             onAddFiles(uris.map { ContentFileSource(context.contentResolver, it) })
         }
     }
-    IconButton(onClick = { launcher.launch("*/*") }) {
+    IconButton(
+        onClick = { launcher.launch("*/*") },
+        modifier = Modifier.size(48.dp)
+    ) {
         Icon(
             painter = painterResource(R.drawable.ic_attach),
             contentDescription = stringResource(R.string.chat_attach_files)
@@ -97,32 +100,38 @@ internal fun DraftFiles(
 ) {
     val context = LocalContext.current
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         files.forEach { file ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = file.name,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = true
                     )
                     Text(
                         text = Formatter.formatShortFileSize(context, file.size),
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 val removeDescription = stringResource(R.string.chat_remove_file, file.name)
-                IconButton(
+                TextButton(
                     onClick = { onRemove(file.id) },
-                    modifier = Modifier.semantics {
-                        contentDescription = removeDescription
-                    }
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics {
+                            contentDescription = removeDescription
+                        }
                 ) {
                     Text(
                         text = stringResource(R.string.chat_remove_queued),
-                        style = MaterialTheme.typography.labelSmall
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -146,9 +155,9 @@ internal fun MessageFileNames(files: List<ChatFile>) {
             files.forEach { file ->
                 Text(
                     text = file.name,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall
+                    softWrap = true,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

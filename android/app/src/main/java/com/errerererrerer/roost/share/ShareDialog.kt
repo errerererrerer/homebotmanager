@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.BadParcelableException
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -16,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.ViewModel
 import com.errerererrerer.roost.AppContainer
@@ -157,7 +160,8 @@ private fun ShareBotButton(
             )
             container.noticeTarget.value = NoticeTarget.Chat(bot.name)
             onDone()
-        }
+        },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     ) {
         Text(text = bot.label.ifEmpty { bot.name })
     }

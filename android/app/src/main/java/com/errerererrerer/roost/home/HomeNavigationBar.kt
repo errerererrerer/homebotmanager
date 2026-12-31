@@ -2,8 +2,10 @@ package com.errerererrerer.roost.home
 
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.painterResource
@@ -25,10 +27,20 @@ internal fun HomeNavigationBar(
     totalUnread: Int,
     onSelect: (HomeTab) -> Unit
 ) {
-    NavigationBar {
+    val itemColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = MaterialTheme.colorScheme.onSurface,
+        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+        indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
+        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    NavigationBar(
+        containerColor = MaterialTheme.colorScheme.background
+    ) {
         NavigationBarItem(
             selected = selected == HomeTab.STATUS,
             onClick = { onSelect(HomeTab.STATUS) },
+            colors = itemColors,
             icon = {
                 Icon(
                     painter = painterResource(R.drawable.ic_tab_status),
@@ -40,6 +52,7 @@ internal fun HomeNavigationBar(
         NavigationBarItem(
             selected = selected == HomeTab.CHAT,
             onClick = { onSelect(HomeTab.CHAT) },
+            colors = itemColors,
             icon = {
                 BadgedBox(badge = { UnreadBadge(count = totalUnread) }) {
                     Icon(
@@ -54,6 +67,7 @@ internal fun HomeNavigationBar(
             NavigationBarItem(
                 selected = selected == HomeTab.APPROVALS,
                 onClick = { onSelect(HomeTab.APPROVALS) },
+                colors = itemColors,
                 icon = {
                     Icon(
                         painter = painterResource(R.drawable.ic_tab_approvals),
@@ -66,6 +80,7 @@ internal fun HomeNavigationBar(
         NavigationBarItem(
             selected = selected == HomeTab.USAGE,
             onClick = { onSelect(HomeTab.USAGE) },
+            colors = itemColors,
             icon = {
                 Icon(
                     painter = painterResource(R.drawable.ic_tab_usage),

@@ -74,6 +74,15 @@ class ChatViewModel(
     val unread: Flow<Int> = state
         .map { it.conversation.unread }
         .distinctUntilChanged()
+    val summary: Flow<ChatSummary> = state
+        .map { current ->
+            ChatSummary(
+                lastMessage = current.conversation.messages.lastOrNull(),
+                unread = current.conversation.unread,
+                newConversationEnabled = current.loaded && !current.sending
+            )
+        }
+        .distinctUntilChanged()
     private var isOpen = false
     private var workerRunning = false
     private var queuePostInFlight = false

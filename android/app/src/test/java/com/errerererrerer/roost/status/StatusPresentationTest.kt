@@ -273,6 +273,35 @@ class StatusPresentationTest {
     }
 
     @Test
+    fun botStateColorRoleMapsKnownStatesAndFallbacks() {
+        assertEquals(StateColorRole.TERTIARY, botStateColorRole("running"))
+        assertEquals(StateColorRole.ERROR, botStateColorRole("unresponsive"))
+        assertEquals(StateColorRole.ON_SURFACE_VARIANT, botStateColorRole("stopped"))
+        assertEquals(StateColorRole.ON_SURFACE_VARIANT, botStateColorRole("future-state"))
+        assertEquals(StateColorRole.ON_SURFACE_VARIANT, botStateColorRole(null))
+    }
+
+    @Test
+    fun modelStateColorRoleMapsKnownStatesAndFallbacks() {
+        assertEquals(StateColorRole.TERTIARY, modelStateColorRole("active"))
+        assertEquals(StateColorRole.ON_SURFACE_VARIANT, modelStateColorRole("inactive"))
+        assertEquals(StateColorRole.ERROR, modelStateColorRole("unknown"))
+        assertEquals(StateColorRole.ERROR, modelStateColorRole("future-state"))
+        assertEquals(StateColorRole.ERROR, modelStateColorRole(null))
+    }
+
+    @Test
+    fun planStateColorRoleMapsKnownStatesAndFallbacks() {
+        assertEquals(StateColorRole.TERTIARY, planStateColorRole("done"))
+        assertEquals(StateColorRole.PRIMARY, planStateColorRole("running"))
+        assertEquals(StateColorRole.ERROR, planStateColorRole("rejected"))
+        assertEquals(StateColorRole.ERROR, planStateColorRole("stopped"))
+        assertEquals(StateColorRole.ON_SURFACE_VARIANT, planStateColorRole("waiting"))
+        assertEquals(StateColorRole.ON_SURFACE_VARIANT, planStateColorRole("future-state"))
+        assertEquals(StateColorRole.ON_SURFACE_VARIANT, planStateColorRole(null))
+    }
+
+    @Test
     fun estimateDurationIsVisibleOnlyForPositiveRunningAndWaitingGroups() {
         val running = group("run", state = "running", estimate = 840.5)
         val waiting = group("wait", state = "waiting", estimate = 5400.0)

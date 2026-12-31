@@ -3,6 +3,7 @@ package com.errerererrerer.roost.language
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
@@ -26,7 +27,11 @@ class TranslationResourcesTest {
     @Test
     fun translationKeysAndPlaceholdersMatchEnglish() {
         val english = readTranslation(File(resourceRoot, "values"))
-        assertEquals(setOf("%1\$d", "%2\$s", "%%"), placeholders(english.getValue("usage_core")))
+        assertEquals(setOf("%1\$d"), placeholders(english.getValue("usage_core_label")))
+        assertEquals(
+            setOf("%1\$s", "%%"),
+            placeholders(english.getValue("usage_percent"))
+        )
         assertEquals(
             setOf("%1\$d", "%2\$d", "%3\$d"),
             placeholders(english.getValue("usage_uptime_days"))
@@ -44,6 +49,18 @@ class TranslationResourcesTest {
                 assertEquals(placeholders(value), placeholders(translated.getValue(key)))
             }
         }
+    }
+
+    @Test
+    fun nightDirectoryWithoutStringsIsIgnored() {
+        val night = File(resourceRoot, "values-night")
+        assertTrue(night.isDirectory)
+        assertFalse(File(night, "strings.xml").exists())
+        assertEquals(
+            LANGUAGE_OPTIONS.map { it.code }.toSet(),
+            translationDirectories().map { translationCode(it) }.toSet()
+        )
+        translationDirectories().forEach { readTranslation(it) }
     }
 
     @Test
@@ -75,7 +92,10 @@ class TranslationResourcesTest {
 
     private fun translationDirectories(): List<File> =
         requireNotNull(resourceRoot.listFiles()) { "Missing resource directory" }
-            .filter { it.isDirectory && (it.name == "values" || it.name.startsWith("values-")) }
+            .filter {
+                it.isDirectory && (it.name == "values" ||
+                    (it.name.startsWith("values-") && it.name != "values-night"))
+            }
             .sortedBy { it.name }
 
     private fun translationCode(directory: File): String =

@@ -14,8 +14,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +37,7 @@ import com.errerererrerer.roost.AppContainer
 import com.errerererrerer.roost.R
 import com.errerererrerer.roost.formatDateText
 import com.errerererrerer.roost.pairing.Pairing
+import com.errerererrerer.roost.theme.SecondaryButton
 import java.time.ZoneId
 
 @Composable
@@ -142,9 +143,10 @@ private fun PlanHistoryList(
                         text = stringResource(R.string.plan_history_error),
                         color = MaterialTheme.colorScheme.error
                     )
-                    Button(onClick = viewModel::retry) {
-                        Text(text = stringResource(R.string.plan_history_retry))
-                    }
+                    SecondaryButton(
+                        text = stringResource(R.string.plan_history_retry),
+                        onClick = viewModel::retry
+                    )
                 }
             }
         }
@@ -158,6 +160,9 @@ private fun PlanHistoryList(
                 LaunchedEffect(index, state.orders.size) {
                     viewModel.loadOlder()
                 }
+            }
+            if (index > 0) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
             PlanHistoryRow(order, onOpen)
         }
@@ -186,16 +191,22 @@ private fun PlanHistoryRow(order: PlanOrder, onOpen: (PlanOrder) -> Unit) {
         PlanNameStatusRow(
             name = planDisplayName(order),
             status = result,
+            statusColor = stateRoleColor(planStateColorRole(order.state)),
             nameStyle = MaterialTheme.typography.titleMedium
         )
         order.started?.let { started ->
             Text(
                 text = formatDateText(started, locale, zone),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall
             )
         }
         order.durationSeconds?.let { seconds ->
-            Text(text = planDurationText(seconds), style = MaterialTheme.typography.bodySmall)
+            Text(
+                text = planDurationText(seconds),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall
+            )
         }
     }
 }

@@ -2,9 +2,11 @@ package com.errerererrerer.roost.approvals
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -35,6 +36,8 @@ import com.errerererrerer.roost.AppContainer
 import com.errerererrerer.roost.R
 import com.errerererrerer.roost.pairing.Pairing
 import com.errerererrerer.roost.security.ApprovalPrompt
+import com.errerererrerer.roost.theme.RoostCard
+import com.errerererrerer.roost.theme.SecondaryButton
 
 private data class PendingApproval(val order: Order, val decision: Decision)
 
@@ -53,6 +56,7 @@ private fun OrderDetails(order: Order) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OrderCard(
     order: Order,
@@ -60,32 +64,31 @@ private fun OrderCard(
     decisionsDisabled: Boolean,
     onDecision: (Decision) -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            OrderDetails(order)
-            if (sentDecision != null) {
-                Text(
-                    text = stringResource(sentDecisionText(sentDecision)),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { onDecision(Decision.APPROVE) },
-                        enabled = !decisionsDisabled
-                    ) {
-                        Text(text = stringResource(R.string.approval_approve))
-                    }
-                    Button(
-                        onClick = { onDecision(Decision.REJECT) },
-                        enabled = !decisionsDisabled
-                    ) {
-                        Text(text = stringResource(R.string.approval_reject))
-                    }
+    RoostCard(modifier = Modifier.fillMaxWidth()) {
+        OrderDetails(order)
+        if (sentDecision != null) {
+            Text(
+                text = stringResource(sentDecisionText(sentDecision)),
+                style = MaterialTheme.typography.bodyMedium
+            )
+        } else {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { onDecision(Decision.APPROVE) },
+                    enabled = !decisionsDisabled,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(text = stringResource(R.string.approval_approve))
                 }
+                SecondaryButton(
+                    text = stringResource(R.string.approval_reject),
+                    onClick = { onDecision(Decision.REJECT) },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    enabled = !decisionsDisabled
+                )
             }
         }
     }
@@ -193,9 +196,11 @@ fun ApprovalsScreen(
             }
         }
         item {
-            Button(onClick = viewModel::refresh, enabled = !state.loading) {
-                Text(text = stringResource(R.string.refresh))
-            }
+            SecondaryButton(
+                text = stringResource(R.string.refresh),
+                onClick = viewModel::refresh,
+                enabled = !state.loading
+            )
         }
     }
 

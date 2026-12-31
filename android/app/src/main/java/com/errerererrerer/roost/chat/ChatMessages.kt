@@ -2,15 +2,20 @@ package com.errerererrerer.roost.chat
 
 import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.errerererrerer.roost.R
+import com.errerererrerer.roost.theme.replyTextStyle
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
@@ -61,75 +67,102 @@ private fun messageStatsText(parts: List<MessageStatPart>): String {
 }
 
 @Composable
-internal fun MessageBubble(message: ChatMessage) {
+private fun MessageContent(
+    message: ChatMessage,
+    replyText: Boolean,
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
-    val isUser = message.author == Author.USER
-    val originLabel = when (message.origin) {
-        Origin.TELEGRAM -> stringResource(R.string.chat_origin_telegram)
-        Origin.SCRIPT -> stringResource(R.string.chat_origin_script)
-        Origin.APP -> null
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Surface(
-            color = if (isUser) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.fillMaxWidth(0.85f)
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (originLabel != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = originLabel,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                        message.time?.let { time ->
-                            Text(
-                                text = DateUtils.formatDateTime(
-                                    context,
-                                    time * 1000L,
-                                    DateUtils.FORMAT_SHOW_DATE or
-                                        DateUtils.FORMAT_SHOW_TIME
-                                ),
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                    }
-                }
-                if (message.text.isNotEmpty()) {
-                    SelectionContainer {
-                        Text(text = message.text)
-                    }
-                }
-                val statsParts = messageStatsParts(
-                    message,
-                    LocalConfiguration.current.locales[0]
+        val originLabel = when (message.origin) {
+            Origin.TELEGRAM -> stringResource(R.string.chat_origin_telegram)
+            Origin.SCRIPT -> stringResource(R.string.chat_origin_script)
+            Origin.APP -> null
+        }
+        if (originLabel != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = originLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (statsParts.isNotEmpty()) {
+                message.time?.let { time ->
                     Text(
-                        text = messageStatsText(statsParts),
+                        text = DateUtils.formatDateTime(
+                            context,
+                            time * 1000L,
+                            DateUtils.FORMAT_SHOW_DATE or
+                                DateUtils.FORMAT_SHOW_TIME
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                MessageFileNames(message.files)
-                if (isUser && message.origin == Origin.APP) {
+            }
+        }
+        if (message.text.isNotEmpty()) {
+            SelectionContainer {
+                if (replyText) {
                     Text(
-                        text = stringResource(R.string.chat_delivered),
-                        style = MaterialTheme.typography.bodySmall
+                        text = message.text,
+                        modifier = Modifier.fillMaxWidth(),
+                        style = replyTextStyle
                     )
+                } else {
+                    Text(text = message.text)
                 }
             }
         }
+        val statsParts = messageStatsParts(
+            message,
+            LocalConfiguration.current.locales[0]
+        )
+        if (statsParts.isNotEmpty()) {
+            Text(
+                text = messageStatsText(statsParts),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        MessageFileNames(message.files)
+        if (message.author == Author.USER && message.origin == Origin.APP) {
+            Text(
+                text = stringResource(R.string.chat_delivered),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+internal fun MessageBubble(message: ChatMessage) {
+    if (message.author == Author.USER) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .wrapContentWidth()
+                    .widthIn(max = maxWidth * 0.8f),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(20.dp)
+            ) {
+                MessageContent(
+                    message = message,
+                    replyText = false,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+    } else {
+        MessageContent(
+            message = message,
+            replyText = true,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -138,14 +171,14 @@ internal fun QueuedBubble(
     queuedMessage: QueuedMessage,
     onRemove: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End
-    ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.fillMaxWidth(0.85f)
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .wrapContentWidth()
+                .widthIn(max = maxWidth * 0.8f),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(20.dp)
         ) {
             Column(
                 modifier = Modifier.padding(12.dp),
@@ -159,13 +192,20 @@ internal fun QueuedBubble(
                 MessageFileNames(queuedMessage.files)
                 Text(
                     text = stringResource(R.string.chat_queued_waiting),
-                    style = MaterialTheme.typography.bodySmall
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 TextButton(
                     onClick = onRemove,
-                    modifier = Modifier.align(Alignment.End)
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 ) {
-                    Text(text = stringResource(R.string.chat_remove_queued))
+                    Text(
+                        text = stringResource(R.string.chat_remove_queued),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

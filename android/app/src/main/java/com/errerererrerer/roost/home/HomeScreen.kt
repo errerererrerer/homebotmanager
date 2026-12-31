@@ -1,10 +1,12 @@
 package com.errerererrerer.roost.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -27,7 +29,10 @@ import com.errerererrerer.roost.AppContainer
 import com.errerererrerer.roost.R
 import com.errerererrerer.roost.approvals.ApprovalsScreen
 import com.errerererrerer.roost.chat.ChatScreen
+import com.errerererrerer.roost.chat.ChatSummary
 import com.errerererrerer.roost.chat.chatViewModel
+import com.errerererrerer.roost.chat.selectBot
+import com.errerererrerer.roost.chat.shouldShowChatBottomBar
 import com.errerererrerer.roost.language.LanguageManager
 import com.errerererrerer.roost.language.LanguageOption
 import com.errerererrerer.roost.mode.ModeCard
@@ -71,16 +76,21 @@ fun HomeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val showSettings = rememberSaveable { mutableStateOf(false) }
     val showHistory = rememberSaveable { mutableStateOf(false) }
+    val requestedBot = (noticeTarget as? NoticeTarget.Chat)?.bot
+    val selectedBot = rememberSaveable { mutableStateOf<String?>(null) }
+    val bot = selectBot(bots, selectedBot.value, requestedBot)
+    val showNewConversationDialog = rememberSaveable { mutableStateOf(false) }
+    val onRequestHandled = { container.noticeTarget.value = null }
     val watchUnread = shouldWatchStatus(
         tab = HomeTab.CHAT,
         statusLoaded = statusState.status != null,
         settingsOpen = showSettings.value || showHistory.value
     )
     // The activity ViewModelStore keeps one model for each device and bot key.
-    val unreadByBot = bots.map { bot ->
-        key(bot.name) {
-            val botViewModel = chatViewModel(pairing, bot.name, container)
-            val unread by botViewModel.unread.collectAsStateWithLifecycle(initialValue = 0)
+    val summaries = bots.map { entry ->
+        key(entry.name) {
+            val botViewModel = chatViewModel(pairing, entry.name, container)
+            val summary by botViewModel.summary.collectAsStateWithLifecycle(initialValue = ChatSummary())
             LaunchedEffect(lifecycleOwner, botViewModel, watchUnread) {
                 if (watchUnread) {
                     lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -88,10 +98,10 @@ fun HomeScreen(
                     }
                 }
             }
-            bot.name to unread
+            entry.name to summary
         }
     }.toMap()
-    val totalUnread = unreadByBot.values.sum()
+    val totalUnread = summaries.values.sumOf { it.unread }
     val modeState by modeViewModel.state.collectAsStateWithLifecycle()
     val showModeDialog = remember { mutableStateOf(false) }
     val requestedMode = rememberSaveable { mutableStateOf<String?>(null) }
@@ -127,6 +137,17 @@ fun HomeScreen(
             }
             null -> Unit
         }
+    }
+    LaunchedEffect(bots, bot, requestedBot) {
+        if (bots.isNotEmpty()) {
+            selectedBot.value = bot
+            if (requestedBot != null) {
+                onRequestHandled()
+            }
+        }
+    }
+    LaunchedEffect(bot) {
+        showNewConversationDialog.value = false
     }
     val chatSaveableStateHolder = rememberSaveableStateHolder()
     val usageScrollState = rememberScrollState()
@@ -177,8 +198,11 @@ fun HomeScreen(
         usageViewModel = usageViewModel,
         modeViewModel = modeViewModel,
         bots = bots,
+        summaries = summaries,
+        selectedBot = selectedBot,
+        bot = bot,
+        showNewConversationDialog = showNewConversationDialog,
         statusState = statusState,
-        unreadByBot = unreadByBot,
         totalUnread = totalUnread,
         modeState = modeState,
         requestedMode = requestedMode,
@@ -186,7 +210,6 @@ fun HomeScreen(
         showSettings = showSettings,
         showHistory = showHistory,
         selectedTab = selectedTab,
-        noticeTarget = noticeTarget,
         displayedTab = displayedTab,
         approvalsEnabled = approvalsEnabled,
         onUnpair = onUnpair,
@@ -195,6 +218,10 @@ fun HomeScreen(
     )
 
     HomeDialogs(
+        pairing = pairing,
+        container = container,
+        bot = bot,
+        showNewConversationDialog = showNewConversationDialog,
         showModeDialog = showModeDialog,
         requestedMode = requestedMode,
         modeViewModel = modeViewModel,
@@ -215,8 +242,11 @@ private fun HomeContent(
     usageViewModel: UsageViewModel,
     modeViewModel: ModeViewModel,
     bots: List<BotEntry>,
+    summaries: Map<String, ChatSummary>,
+    selectedBot: MutableState<String?>,
+    bot: String?,
+    showNewConversationDialog: MutableState<Boolean>,
     statusState: StatusState,
-    unreadByBot: Map<String, Int>,
     totalUnread: Int,
     modeState: ModeState,
     requestedMode: MutableState<String?>,
@@ -224,13 +254,21 @@ private fun HomeContent(
     showSettings: MutableState<Boolean>,
     showHistory: MutableState<Boolean>,
     selectedTab: MutableState<HomeTab>,
-    noticeTarget: NoticeTarget?,
     displayedTab: HomeTab,
     approvalsEnabled: Boolean,
     onUnpair: () -> Unit,
     chatSaveableStateHolder: SaveableStateHolder,
     usageScrollState: ScrollState
 ) {
+    val chatBot = if (displayedTab == HomeTab.CHAT) bot else null
+    val chatEntry = bots.firstOrNull { it.name == chatBot }
+    BackHandler(
+        enabled = !showSettings.value && !showHistory.value &&
+            displayedTab == HomeTab.CHAT && bot != null && bots.size > 1 &&
+            !showNewConversationDialog.value
+    ) {
+        selectedBot.value = null
+    }
     Column(modifier = modifier.fillMaxSize()) {
         if (showSettings.value) {
             SettingsScreen(
@@ -251,8 +289,24 @@ private fun HomeContent(
             )
         } else {
             HomeTopBar(
-                title = homeTabTitle(displayedTab),
-                onOpenSettings = { showSettings.value = true }
+                title = chatEntry?.label ?: homeTabTitle(displayedTab),
+                onOpenSettings = { showSettings.value = true },
+                onBack = if (chatBot != null && bots.size > 1) {
+                    { selectedBot.value = null }
+                } else {
+                    null
+                },
+                onNewConversation = if (chatBot != null) {
+                    { showNewConversationDialog.value = true }
+                } else {
+                    null
+                },
+                newConversationEnabled = chatBot?.let { summaries[it]?.newConversationEnabled } ?: false,
+                titleStyle = if (chatBot != null) {
+                    MaterialTheme.typography.titleLarge
+                } else {
+                    MaterialTheme.typography.headlineSmall
+                }
             )
         }
         if (!showSettings.value && !showHistory.value && displayedTab == HomeTab.STATUS) {
@@ -277,20 +331,23 @@ private fun HomeContent(
                 modifier = Modifier.weight(1f)
             )
         } else if (!showSettings.value && !showHistory.value && displayedTab == HomeTab.CHAT) {
-            chatSaveableStateHolder.SaveableStateProvider(key = pairing.deviceId) {
+            ChatSaveableStateProvider(
+                holder = chatSaveableStateHolder,
+                key = pairing.deviceId
+            ) {
                 ChatScreen(
                     pairing = pairing,
                     container = container,
                     bots = bots,
+                    summaries = summaries,
+                    bot = bot,
+                    onOpenBot = { selectedBot.value = it },
                     groupRunning = if (statusState.status?.approvals == false) {
                         null
                     } else {
                         statusState.status?.groupRunning
                     },
-                    unreadByBot = unreadByBot,
                     photos = statusState.status?.photos,
-                    requestedBot = (noticeTarget as? NoticeTarget.Chat)?.bot,
-                    onRequestHandled = { container.noticeTarget.value = null },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -310,7 +367,9 @@ private fun HomeContent(
                 modifier = Modifier.weight(1f)
             )
         }
-        if (!showSettings.value && !showHistory.value) {
+        if (!showSettings.value && !showHistory.value &&
+            (displayedTab != HomeTab.CHAT || shouldShowChatBottomBar(bot, bots.size))
+        ) {
             HomeNavigationBar(
                 selected = displayedTab,
                 approvalsEnabled = approvalsEnabled,
@@ -322,7 +381,20 @@ private fun HomeContent(
 }
 
 @Composable
+private fun ChatSaveableStateProvider(
+    holder: SaveableStateHolder,
+    key: String,
+    content: @Composable () -> Unit
+) {
+    holder.SaveableStateProvider(key = key, content = content)
+}
+
+@Composable
 private fun HomeDialogs(
+    pairing: Pairing,
+    container: AppContainer,
+    bot: String?,
+    showNewConversationDialog: MutableState<Boolean>,
     showModeDialog: MutableState<Boolean>,
     requestedMode: MutableState<String?>,
     modeViewModel: ModeViewModel,
@@ -343,5 +415,20 @@ private fun HomeDialogs(
             },
             onDismiss = { showModeDialog.value = false }
         )
+    }
+    key(bot) {
+        if (showNewConversationDialog.value && bot != null) {
+            val viewModel = chatViewModel(pairing, bot, container)
+            ConfirmDialog(
+                title = R.string.chat_new_conversation_title,
+                message = R.string.chat_new_conversation_message,
+                confirm = R.string.chat_new_conversation_confirm,
+                onConfirm = {
+                    showNewConversationDialog.value = false
+                    viewModel.newConversation()
+                },
+                onDismiss = { showNewConversationDialog.value = false }
+            )
+        }
     }
 }

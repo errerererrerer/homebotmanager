@@ -57,6 +57,12 @@ data class ChatMessage(
     val stats: MessageStats? = null
 )
 
+data class ChatSummary(
+    val lastMessage: ChatMessage? = null,
+    val unread: Int = 0,
+    val newConversationEnabled: Boolean = false
+)
+
 @Serializable
 data class Conversation(
     val messages: List<ChatMessage> = emptyList(),

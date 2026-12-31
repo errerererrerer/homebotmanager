@@ -7,19 +7,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.errerererrerer.roost.R
+import com.errerererrerer.roost.theme.RoostCard
+import com.errerererrerer.roost.theme.SecondaryButton
+import com.errerererrerer.roost.theme.SectionTitle
+import com.errerererrerer.roost.theme.StateLabel
 
 @Composable
 fun StatusScreen(
@@ -37,14 +42,44 @@ fun StatusScreen(
     ) {
         val status = state.status
         val progress = status?.let { visiblePlan(it) }
-        if (progress != null) {
-            item { PlanProgressCard(progress, requestTime = status.requestTime, showEstimates = true) }
-        }
         if (status?.approvals == true) {
             item {
-                Button(onClick = onOpenHistory, modifier = Modifier.fillMaxWidth()) {
-                    Text(text = stringResource(R.string.plan_history_open))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionTitle(text = stringResource(R.string.status_plan))
+                    if (progress != null) {
+                        PlanProgressCard(
+                            progress,
+                            requestTime = status.requestTime,
+                            showEstimates = true
+                        )
+                    } else {
+                        RoostCard {
+                            Text(
+                                text = if (status.queueHeld) {
+                                    stringResource(R.string.queue_held)
+                                } else {
+                                    stringResource(R.string.queue_not_held)
+                                }
+                            )
+                            Text(
+                                text = when (status.groupRunning) {
+                                    true -> stringResource(R.string.group_running)
+                                    false -> stringResource(R.string.group_stopped)
+                                    null -> stringResource(R.string.group_unknown)
+                                }
+                            )
+                        }
+                    }
                 }
+            }
+            if (progress != null && status.queueHeld) {
+                item { Text(text = stringResource(R.string.queue_held)) }
+            }
+            item {
+                SecondaryButton(
+                    text = stringResource(R.string.plan_history_open),
+                    onClick = onOpenHistory
+                )
             }
         }
         if (state.loading && status == null) {
@@ -52,67 +87,35 @@ fun StatusScreen(
         }
         if (status != null) {
             if (status.models.isNotEmpty()) {
-                if (status.mode == "mixed") {
-                    item {
-                        Text(
-                            text = stringResource(R.string.model_mixed),
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                }
-                item { modeCard(status.mode, status.models) }
-            }
-            items(status.bots) { bot ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = bot.label?.ifEmpty { bot.name } ?: bot.name,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        val tasks = bot.tasks
-                        if (tasks != null && tasks > 0) {
-                            Text(text = stringResource(R.string.bot_tasks, tasks))
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionTitle(text = stringResource(R.string.mode_title))
+                        RoostCard {
+                            if (status.mode == "mixed") {
+                                Text(
+                                    text = stringResource(R.string.model_mixed),
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            }
+                            modeCard(status.mode, status.models)
                         }
                     }
-                    Text(
-                        text = botStateText(bot.state),
-                        color = when (bot.state) {
-                            "running" -> MaterialTheme.colorScheme.primary
-                            "unresponsive" -> MaterialTheme.colorScheme.error
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
                 }
             }
-            if (status.approvals) {
-                if (progress == null) {
-                    item {
-                        Text(
-                            text = if (status.queueHeld) {
-                                stringResource(R.string.queue_held)
-                            } else {
-                                stringResource(R.string.queue_not_held)
+            if (status.bots.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionTitle(text = stringResource(R.string.status_bots))
+                        RoostCard {
+                            status.bots.forEachIndexed { index, bot ->
+                                if (index > 0) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                }
+                                BotRow(bot)
                             }
-                        )
-                    }
-                    item {
-                        Text(
-                            text = when (status.groupRunning) {
-                                true -> stringResource(R.string.group_running)
-                                false -> stringResource(R.string.group_stopped)
-                                null -> stringResource(R.string.group_unknown)
-                            }
-                        )
-                    }
-                } else if (status.queueHeld) {
-                    item {
-                        Text(text = stringResource(R.string.queue_held))
+                        }
                     }
                 }
             }
@@ -134,9 +137,52 @@ fun StatusScreen(
             }
         }
         item {
-            Button(onClick = viewModel::refresh) {
-                Text(text = stringResource(R.string.refresh))
+            SecondaryButton(
+                text = stringResource(R.string.refresh),
+                onClick = viewModel::refresh
+            )
+        }
+    }
+}
+
+@Composable
+private fun BotRow(bot: BotInfo) {
+    val fontScale = LocalConfiguration.current.fontScale
+    val stateBelowName = statusBelowName(fontScale)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = bot.label?.ifEmpty { bot.name } ?: bot.name,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                val tasks = bot.tasks
+                if (tasks != null && tasks > 0) {
+                    Text(text = stringResource(R.string.bot_tasks, tasks))
+                }
             }
+            if (!stateBelowName) {
+                StateLabel(
+                    text = botStateText(bot.state),
+                    color = stateRoleColor(botStateColorRole(bot.state))
+                )
+            }
+        }
+        if (stateBelowName) {
+            StateLabel(
+                text = botStateText(bot.state),
+                color = stateRoleColor(botStateColorRole(bot.state))
+            )
         }
     }
 }

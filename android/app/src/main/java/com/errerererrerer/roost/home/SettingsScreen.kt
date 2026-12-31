@@ -3,19 +3,23 @@ package com.errerererrerer.roost.home
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.errerererrerer.roost.R
 import com.errerererrerer.roost.language.LanguageManager
@@ -34,6 +39,8 @@ import com.errerererrerer.roost.language.LanguageSelector
 import com.errerererrerer.roost.notices.NoticeCard
 import com.errerererrerer.roost.notices.NoticeStore
 import com.errerererrerer.roost.pairing.Pairing
+import com.errerererrerer.roost.theme.RoostCard
+import com.errerererrerer.roost.theme.SectionTitle
 
 @Composable
 fun SettingsScreen(
@@ -72,27 +79,40 @@ fun SettingsScreen(
             modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            LanguageSelector(
-                languageManager = languageManager,
-                onSelect = onLanguageChange,
-                modifier = Modifier.fillMaxWidth()
-            )
-            NoticeCard(store = noticeStore, modifier = Modifier.fillMaxWidth())
-            Text(
-                text = stringResource(R.string.server_address),
-                style = MaterialTheme.typography.titleMedium
-            )
-            Text(text = pairing.address.baseUrl)
-            Button(
-                onClick = { showUnpairDialog.value = true },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(text = stringResource(R.string.unpair))
+            SectionTitle(text = stringResource(R.string.settings_general))
+            RoostCard(modifier = Modifier.fillMaxWidth()) {
+                LanguageSelector(
+                    languageManager = languageManager,
+                    onSelect = onLanguageChange,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                NoticeCard(store = noticeStore, modifier = Modifier.fillMaxWidth())
+            }
+            SectionTitle(text = stringResource(R.string.settings_phone))
+            RoostCard(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.server_address),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(text = pairing.address.baseUrl)
+                OutlinedButton(
+                    onClick = { showUnpairDialog.value = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text(text = stringResource(R.string.unpair))
+                }
             }
             Text(
                 text = stringResource(R.string.settings_version, versionText),
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 8.dp)
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                textAlign = TextAlign.Center
             )
         }
     }

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -29,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.errerererrerer.roost.R
+import com.errerererrerer.roost.theme.SecondaryButton
 import kotlinx.coroutines.launch
 
 @Composable
@@ -62,7 +62,7 @@ fun NoticeCard(store: NoticeStore, modifier: Modifier = Modifier) {
     }
 
     val currentEnabled = enabledState.value
-    Column(modifier = modifier.fillMaxWidth().padding(16.dp)) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -98,7 +98,8 @@ fun NoticeCard(store: NoticeStore, modifier: Modifier = Modifier) {
             modifier = Modifier.padding(top = 8.dp)
         )
         if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-            Button(
+            SecondaryButton(
+                text = stringResource(R.string.notice_hide_permanent),
                 onClick = {
                     val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
                         putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
@@ -107,9 +108,7 @@ fun NoticeCard(store: NoticeStore, modifier: Modifier = Modifier) {
                     context.startActivity(intent)
                 },
                 modifier = Modifier.padding(top = 8.dp)
-            ) {
-                Text(text = stringResource(R.string.notice_hide_permanent))
-            }
+            )
         }
         if (denied.value) {
             Text(
@@ -124,7 +123,8 @@ fun NoticeCard(store: NoticeStore, modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 8.dp)
             )
-            Button(
+            SecondaryButton(
+                text = stringResource(R.string.notice_settings),
                 onClick = {
                     val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                         data = Uri.fromParts("package", context.packageName, null)
@@ -132,9 +132,7 @@ fun NoticeCard(store: NoticeStore, modifier: Modifier = Modifier) {
                     context.startActivity(intent)
                 },
                 modifier = Modifier.padding(top = 8.dp)
-            ) {
-                Text(text = stringResource(R.string.notice_settings))
-            }
+            )
         }
     }
 }

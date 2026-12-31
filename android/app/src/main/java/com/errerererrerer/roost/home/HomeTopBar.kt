@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.errerererrerer.roost.R
 
@@ -19,17 +20,37 @@ import com.errerererrerer.roost.R
 internal fun HomeTopBar(
     title: String,
     onOpenSettings: () -> Unit,
+    onBack: (() -> Unit)? = null,
+    onNewConversation: (() -> Unit)? = null,
+    newConversationEnabled: Boolean = false,
+    titleStyle: TextStyle = MaterialTheme.typography.headlineSmall,
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (onBack != null) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_back),
+                    contentDescription = stringResource(R.string.chat_back_to_chats)
+                )
+            }
+        }
         Text(
             text = title,
             modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.headlineSmall
+            style = titleStyle
         )
+        if (onNewConversation != null) {
+            IconButton(onClick = onNewConversation, enabled = newConversationEnabled) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_new_conversation),
+                    contentDescription = stringResource(R.string.chat_new_conversation)
+                )
+            }
+        }
         IconButton(onClick = onOpenSettings) {
             Icon(
                 painter = painterResource(R.drawable.ic_settings),

@@ -2,8 +2,6 @@
 
 <img src="docs/logo.svg" alt="Roost logo" width="128">
 
-[Polish version](README.pl.md)
-
 Roost connects an Android phone to Hermes Agent bots running on one PC; the repository contains the Python server in `roost/` and the Android app in `android/`. It provides signed remote control, status, conversations and approval workflows.
 
 ## Prerequisites
@@ -172,6 +170,8 @@ For a foreground server, run `.venv/bin/python -m roost serve --config ~/.config
 Install JDK 21 and Android SDK 37 and set `ANDROID_HOME` to the Android SDK directory. The Quick start Gradle command builds the debug APK; `adb install -r android/app/build/outputs/apk/debug/app-debug.apk` installs the APK. Updates require the same signing key. Keep the debug key from `~/.android/debug.keystore` and never publish it.
 
 The app lets you choose English or Polish in the Settings screen, available from the gear icon on each main tab. The screen also contains notifications and phone unpairing and shows the app version from the package. To add another language, create `res/values-<code>/strings.xml` and add one entry to `LANGUAGE_OPTIONS`.
+
+The app's light or dark appearance follows the phone setting.
 
 ## Pairing a phone
 
