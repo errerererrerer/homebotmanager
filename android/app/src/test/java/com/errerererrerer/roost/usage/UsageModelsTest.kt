@@ -1,5 +1,6 @@
 package com.errerererrerer.roost.usage
 
+import com.errerererrerer.roost.formatDateText
 import java.time.ZoneId
 import java.util.Locale
 import org.junit.Assert.assertEquals
@@ -61,6 +62,34 @@ class UsageModelsTest {
     @Test
     fun parsesCompleteResponseWithTwentyEightCoresAndUnknownFields() {
         assertEquals(expectedUsage, parseUsage(fullUsageJson))
+    }
+
+    @Test
+    fun parsesUptimeSeconds() {
+        val body = fullUsageJson.replace(
+            "\"cpu_temperature_c\": 61.5",
+            "\"cpu_temperature_c\": 61.5,\n          \"uptime_seconds\": 123"
+        )
+
+        assertEquals(expectedUsage.copy(uptimeSeconds = 123L), parseUsage(body))
+    }
+
+    @Test
+    fun parsesMissingUptimeSecondsAsNull() {
+        val usage = requireNotNull(parseUsage(fullUsageJson))
+
+        assertEquals(null, usage.uptimeSeconds)
+    }
+
+    @Test
+    fun parsesNullUptimeSeconds() {
+        val body = fullUsageJson.replace(
+            "\"cpu_temperature_c\": 61.5",
+            "\"cpu_temperature_c\": 61.5,\n          \"uptime_seconds\": null"
+        )
+        val usage = requireNotNull(parseUsage(body))
+
+        assertEquals(null, usage.uptimeSeconds)
     }
 
     @Test
@@ -317,6 +346,15 @@ class UsageModelsTest {
             "\u0031 \u0073\u0074\u0079 \u0032\u0030\u0032\u0034",
             formatDate(epochSeconds, polish, warsaw)
         )
+    }
+
+    @Test
+    fun formatDateDelegatesToSharedFormatterInNonUtcZone() {
+        val epochSeconds = 1704065400L
+        val warsaw = ZoneId.of("Europe/Warsaw")
+
+        assertEquals(formatDateText(epochSeconds, Locale.US, warsaw), formatDate(epochSeconds, Locale.US, warsaw))
+        assertEquals("Jan 1, 2024", formatDate(epochSeconds, Locale.US, warsaw))
     }
 
     @Test

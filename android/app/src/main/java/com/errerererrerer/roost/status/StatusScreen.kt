@@ -26,7 +26,6 @@ fun StatusScreen(
     viewModel: StatusViewModel,
     onPairAgain: () -> Unit,
     modeCard: @Composable (currentMode: String, models: List<ModelInfo>) -> Unit = { _, _ -> },
-    footer: @Composable () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -35,16 +34,10 @@ fun StatusScreen(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Text(
-                text = stringResource(R.string.status_title),
-                style = MaterialTheme.typography.headlineSmall
-            )
-        }
         val status = state.status
         val progress = status?.let { visiblePlan(it) }
         if (progress != null) {
-            item { PlanProgressCard(progress) }
+            item { PlanProgressCard(progress, requestTime = status.requestTime) }
         }
         if (state.loading && status == null) {
             item { CircularProgressIndicator() }
@@ -137,7 +130,6 @@ fun StatusScreen(
                 Text(text = stringResource(R.string.refresh))
             }
         }
-        item { footer() }
     }
 }
 

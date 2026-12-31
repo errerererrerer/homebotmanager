@@ -2,6 +2,8 @@
 
 <img src="docs/logo.svg" alt="Roost logo" width="128">
 
+[Polish version](README.pl.md)
+
 Roost connects an Android phone to Hermes Agent bots running on one PC; the repository contains the Python server in `roost/` and the Android app in `android/`. It provides signed remote control, status, conversations and approval workflows.
 
 ## Prerequisites
@@ -155,6 +157,10 @@ The referenced plan is stored in `<bots_dir>/bot-planner/plans/`, and its name m
 
 Create `<bots_dir>/planner-dispatch.hold` to hold the dispatcher queue. Its existence is reported as `queue_held` in `/v1/status` when approvals are enabled; `/v1/status` also reports `group_running`. The Status tab shows the current plan and the state of its groups from `queue/<id>.progress`, and shows only the group titles when that file is missing. Use `.venv/bin/python -m roost decision <id> --config ~/.config/roost/roost.toml` to read a verified saved decision. The first valid decision counts, and the command never starts an order.
 
+`/v1/status` adds `request_time`, an integer PC epoch timestamp read once per request. `plan_progress.order` and every waiting entry include optional `name` from the plan's first `# Plan: ` line and `started` from the UTC order ID, or `null` when unavailable. Each group includes `started`, `ended`, and `duration_seconds`; running groups also use `elapsed_seconds`. Finished and stopped durations are fixed from `ended`, or from progress `updated` when `ended` is missing. Missing or invalid progress returns `null` for these timing fields without hiding legacy order titles.
+
+The Status tab uses a non-empty plan `name` for readable order and waiting names, hiding identifiers and file names when it is available. It shows the local start date and time for each started group, a separate marker when the local day changes, and durations in minutes below one hour or hours and minutes from one hour onward. Running durations grow while the tab is open; finished, rejected and stopped durations stay fixed. These new status fields are optional, so an older server without them keeps the legacy names, identifiers and timing fallback.
+
 ## Running the server
 
 For a foreground server, run `.venv/bin/python -m roost serve --config ~/.config/roost/roost.toml`.
@@ -163,7 +169,7 @@ For a foreground server, run `.venv/bin/python -m roost serve --config ~/.config
 
 Install JDK 21 and Android SDK 37 and set `ANDROID_HOME` to the Android SDK directory. The Quick start Gradle command builds the debug APK; `adb install -r android/app/build/outputs/apk/debug/app-debug.apk` installs the APK. Updates require the same signing key. Keep the debug key from `~/.android/debug.keystore` and never publish it.
 
-The app lets you choose English or Polish. To add another language, create `res/values-<code>/strings.xml` and add one entry to `LANGUAGE_OPTIONS`.
+The app lets you choose English or Polish in the Settings screen, available from the gear icon on each main tab. The screen also contains notifications and phone unpairing and shows the app version from the package. To add another language, create `res/values-<code>/strings.xml` and add one entry to `LANGUAGE_OPTIONS`.
 
 ## Pairing a phone
 
@@ -173,7 +179,7 @@ The code is valid for five minutes and one use. Five failed attempts invalidate 
 
 ## Revoking a phone
 
-Use Unpair phone in Status or run `.venv/bin/python -m roost revoke <id> --config ~/.config/roost/roost.toml` to disconnect a phone. Revocation removes its registration, nonces, and saved conversations.
+Use Unpair phone in Settings or run `.venv/bin/python -m roost revoke <id> --config ~/.config/roost/roost.toml` to disconnect a phone. Revocation removes its registration, nonces, and saved conversations.
 
 ## HTTP endpoints
 
@@ -201,6 +207,8 @@ The all-time token totals (`tokens.all_time`, with `tokens.all_time_since`) come
 The `gpus` list contains every NVIDIA card read with `nvidia-smi` and every AMD card read from `amdgpu` driver files. AMD card support has only been tested with synthetic files, not on a real card.
 
 `/v1/usage` also returns `plug` for the whole-computer power measurement. When another program on the PC writes the latest reading from a plug to `<state_dir>/plug.json`, the response includes that power. The UTF-8 JSON file has the form `{"watts": 183.4, "time": 1798286400}`, where `time` is epoch seconds. A reading older than 60 seconds or more than 60 seconds in the future returns `{"watts": null}`; a missing or invalid file returns `plug: null`.
+
+`/v1/usage` also returns optional top-level `uptime_seconds`, read from the first whitespace-separated number in `/proc/uptime` and converted to whole seconds by truncating the fraction. Missing, unreadable or invalid content, negative values and non-finite values produce `uptime_seconds: null`; zero is returned as `0`. The Usage tab shows a PC uptime row in days, hours and minutes when this field is present; the row is hidden for `null`, while zero shows `0` minutes. The optional status and usage fields have null defaults, so an older server response keeps the existing view without errors.
 
 `/v1/usage` also returns `model_speed` with `state`, `output_per_s`, `input_per_s` and `program`. When `model_url` is empty, the entire `model_speed` field is `null`. If the model server does not answer, `state` is `null`. The state is `idle`, `reading`, `writing` or `loaded`, describing whether the model is idle, reading a prompt, writing tokens or loaded in Ollama. It works with model servers that provide `GET /slots`, such as `llama-server`, and with Ollama. The `program` field identifies Basalt, `llama-server` or Ollama when recognized. Ollama does not report current token speeds; when a model is loaded, both speed fields are `null`.
 

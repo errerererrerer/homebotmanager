@@ -163,12 +163,6 @@ fun ApprovalsScreen(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Text(
-                text = stringResource(R.string.approvals_title),
-                style = MaterialTheme.typography.headlineSmall
-            )
-        }
         if (state.loading) {
             item { CircularProgressIndicator() }
         }

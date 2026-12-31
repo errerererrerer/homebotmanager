@@ -1,13 +1,11 @@
 package com.errerererrerer.roost.usage
 
+import com.errerererrerer.roost.formatDateText
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -103,7 +101,8 @@ data class Usage(
     val plug: PlugUsage? = null,
     @SerialName("cpu_temperature_c") val cpuTemperatureC: Double? = null,
     @SerialName("model_speed") val modelSpeed: ModelSpeed? = null,
-    val gpus: List<GpuUsage>? = null
+    val gpus: List<GpuUsage>? = null,
+    @SerialName("uptime_seconds") val uptimeSeconds: Long? = null
 ) {
     fun gpuCards(): List<GpuUsage>? = when {
         gpus != null -> gpus
@@ -143,10 +142,7 @@ fun formatGb(valueMb: Double, locale: Locale): String =
     formatNumber(valueMb / 1024.0, locale)
 
 fun formatDate(epochSeconds: Long, locale: Locale, zone: ZoneId): String =
-    DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
-        .withLocale(locale)
-        .withZone(zone)
-        .format(Instant.ofEpochSecond(epochSeconds))
+    formatDateText(epochSeconds, locale, zone)
 
 fun compactCount(value: Long, locale: Locale): String {
     if (value < 1_000) return value.toString()

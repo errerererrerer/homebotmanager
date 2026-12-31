@@ -4,6 +4,7 @@ import base64
 import json
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, call, patch
@@ -258,9 +259,13 @@ def _five_statuses() -> list[BotStatus]:
     ]
 
 
+_REQUEST_TIME = 1704067200
+
+
 def _expected_status() -> dict[str, object]:
     """Return the exact public payload expected from the deterministic doubles."""
     return {
+        "request_time": _REQUEST_TIME,
         "mode": "first",
         "services": {"first.service": "active", "second.service": "inactive"},
         "models": [
@@ -282,10 +287,13 @@ def _expected_status() -> dict[str, object]:
     }
 
 
-def _route_client(settings: Settings, registry: Mock, runner: Mock) -> TestClient:
+def _route_client(
+    settings: Settings, registry: Mock, runner: Mock, clock: Callable[[], float] | None = None
+) -> TestClient:
     """Build a test client with only the status router and injected doubles."""
+    request_clock = clock if clock is not None else lambda: _REQUEST_TIME
     app = FastAPI()
-    app.include_router(create_router(settings, registry, runner))
+    app.include_router(create_router(settings, registry, runner, clock=request_clock))
     return TestClient(app)
 
 
@@ -314,6 +322,7 @@ def test_status_route_with_no_models_returns_empty_collections(tmp_path: Path) -
 
     assert response.status_code == 200
     assert response.json() == {
+        "request_time": _REQUEST_TIME,
         "mode": "mixed",
         "services": {},
         "models": [],
@@ -334,13 +343,15 @@ def test_status_route_with_approvals_disabled_skips_queue_checks(tmp_path: Path)
     (settings.bots_dir / "planner-dispatch.hold").touch()
     registry = Mock(statuses=Mock(return_value=[]))
     runner = Mock()
+    clock = Mock(return_value=_REQUEST_TIME)
 
     with patch("roost.plan_progress.PlanProgressReader.read", return_value={"order": None, "waiting": []}) as read:
-        with _route_client(settings, registry, runner) as client:
+        with _route_client(settings, registry, runner, clock=clock) as client:
             response = client.get("/v1/status")
 
     assert response.status_code == 200
     assert response.json() == {
+        "request_time": _REQUEST_TIME,
         "mode": "mixed",
         "services": {},
         "models": [],
@@ -353,6 +364,33 @@ def test_status_route_with_approvals_disabled_skips_queue_checks(tmp_path: Path)
     }
     read.assert_not_called()
     runner.assert_not_called()
+    clock.assert_called_once_with()
+
+
+def test_status_route_reads_request_clock_once(tmp_path: Path) -> None:
+    """One request uses one PC clock value for its response and running progress."""
+    settings = replace(_settings(tmp_path), models=())
+    progress = json.dumps(
+        {
+            "plan": "plan-x.md",
+            "updated": 1704070000,
+            "groups": [
+                {"id": "35b", "state": "running", "step": "review", "round": 2, "started": 1704067200, "ended": None}
+            ],
+        }
+    )
+    _write_status_order(settings, progress=progress)
+    registry = Mock(statuses=Mock(return_value=[]))
+    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=""))
+    clock = Mock(return_value=1704070800.9)
+
+    with _route_client(settings, registry, runner, clock=clock) as client:
+        response = client.get("/v1/status")
+
+    assert response.status_code == 200
+    assert response.json()["request_time"] == 1704070800
+    assert response.json()["plan_progress"]["order"]["groups"][0]["duration_seconds"] == 3600
+    clock.assert_called_once_with()
 
 
 @pytest.mark.parametrize(
@@ -381,15 +419,15 @@ def test_status_route_reads_plan_progress_with_one_pgrep(
         "order": {
             "id": "20261231-040000",
             "plan": "plan-x.md",
+            "name": None,
+            "started": 1798689600,
             "state": expected_order_state,
             "groups": [
                 {
                     "id": "35b",
                     "title": "Coder",
                     "state": None,
-                    "step": None,
-                    "round": None,
-                    "elapsed_seconds": None,
+                    **dict.fromkeys(("step", "round", "elapsed_seconds", "started", "ended", "duration_seconds")),
                 }
             ],
         },
@@ -558,6 +596,7 @@ def test_signed_status_request_returns_the_exact_response(tmp_path: Path) -> Non
     with (
         patch("roost.bots.BotRegistry.statuses", return_value=_five_statuses()),
         patch("subprocess.run", new=runner),
+        patch("roost.status.time.time", return_value=_REQUEST_TIME),
     ):
         with TestClient(create_app(settings)) as client:
             response = client.get("/v1/status", headers=_signed_status_headers(device_private, device_id))

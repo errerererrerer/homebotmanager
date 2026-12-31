@@ -27,6 +27,15 @@ class TranslationResourcesTest {
     fun translationKeysAndPlaceholdersMatchEnglish() {
         val english = readTranslation(File(resourceRoot, "values"))
         assertEquals(setOf("%1\$d", "%2\$s", "%%"), placeholders(english.getValue("usage_core")))
+        assertEquals(
+            setOf("%1\$d", "%2\$d", "%3\$d"),
+            placeholders(english.getValue("usage_uptime_days"))
+        )
+        assertEquals(
+            setOf("%1\$d", "%2\$d"),
+            placeholders(english.getValue("usage_uptime_hours"))
+        )
+        assertEquals(setOf("%1\$d"), placeholders(english.getValue("usage_uptime_minutes")))
 
         translationDirectories().forEach { directory ->
             val translated = readTranslation(directory)

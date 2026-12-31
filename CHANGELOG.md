@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.15.0] - 2026-12-31
+
+A Settings screen, a readable plan and PC uptime.
+
+### Added
+
+- A Settings screen behind a gear button on every tab: language, notifications, server address, unpairing and the app version
+- The current plan shows its name, start date, and the start time and duration of every task. A new date appears above a task that started after midnight
+- PC uptime in the Usage tab
+
+### Changed
+
+- Language, notifications and unpairing moved from the Status tab to Settings
+- Status, Chat, Approvals and Usage have their title in one top bar
+
 ## [0.14.0] - 2026-12-31
 
 All-time tokens and hardware detection.

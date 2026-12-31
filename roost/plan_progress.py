@@ -1,5 +1,6 @@
 """Read planner order progress without changing queue files."""
 
+import calendar
 import json
 import os
 import time
@@ -39,6 +40,14 @@ class _ProgressGroup(NamedTuple):
     step: str | None
     round: int
     started: int | None
+    ended: int | None
+
+
+class _ProgressSnapshot(NamedTuple):
+    """Validated progress groups and their optional update timestamp."""
+
+    updated: int | None
+    groups: tuple[_ProgressGroup, ...]
 
 
 def _classify_status(status: str, group_running: bool | None) -> _Status | None:
@@ -75,6 +84,14 @@ def _parse_order_spec(value: object) -> _OrderSpec | None:
     return _OrderSpec(plan, tuple(cast(list[str], groups)))
 
 
+def _order_started(order_id: str) -> int | None:
+    """Decode the UTC epoch start encoded in one queue identifier."""
+    try:
+        return calendar.timegm(time.strptime(order_id, "%Y%m%d-%H%M%S"))
+    except (ValueError, OverflowError):
+        return None
+
+
 def _is_nullable_int(value: object) -> bool:
     """Accept null or a non-boolean nonnegative integer."""
     return value is None or (isinstance(value, int) and not isinstance(value, bool) and value >= 0)
@@ -99,23 +116,25 @@ def _parse_progress_group(value: object, expected_id: str) -> _ProgressGroup | N
     round_number, started, ended = value.get("round"), value.get("started"), value.get("ended")
     if not _is_valid_round(round_number) or not _is_nullable_int(started) or not _is_nullable_int(ended):
         return None
-    return _ProgressGroup(state, step, cast(int, round_number), started)
+    return _ProgressGroup(state, step, cast(int, round_number), started, ended)
 
 
-def _parse_progress(value: object, spec: _OrderSpec) -> tuple[_ProgressGroup, ...] | None:
-    """Require the same plan and group identifiers in the same order."""
+def _parse_progress(value: object, spec: _OrderSpec) -> _ProgressSnapshot | None:
+    """Require matching plan and groups while retaining an optional update time."""
     if not isinstance(value, dict) or value.get("plan") != spec.plan:
         return None
     groups = value.get("groups")
     if not isinstance(groups, list) or len(groups) != len(spec.group_ids):
         return None
+    updated_value = value.get("updated")
+    updated = cast(int | None, updated_value) if _is_nullable_int(updated_value) else None
     parsed: list[_ProgressGroup] = []
     for group, expected_id in zip(groups, spec.group_ids):
         progress_group = _parse_progress_group(group, expected_id)
         if progress_group is None:
             return None
         parsed.append(progress_group)
-    return tuple(parsed)
+    return _ProgressSnapshot(updated, tuple(parsed))
 
 
 def _read_json(path: Path) -> object:
@@ -125,11 +144,35 @@ def _read_json(path: Path) -> object:
     return value
 
 
+def _group_timing(
+    progress_group: _ProgressGroup,
+    state: str,
+    running_group: bool,
+    request_time: int,
+    updated: int | None,
+) -> tuple[int | None, int | None]:
+    """Return running elapsed time and a fixed or running duration."""
+    started = progress_group.started
+    ended = progress_group.ended
+    if running_group and started is not None:
+        elapsed = max(0, request_time - started)
+        return elapsed, elapsed
+    if state in {"done", "rejected", "stopped"} and started is not None:
+        if ended is not None:
+            return None, max(0, ended - started)
+        if updated is not None:
+            return None, max(0, updated - started)
+    return None, None
+
+
 def _public_group(
-    group_id: str, title: str, state: object, details: tuple[object, ...] = (None, None, None)
+    group_id: str,
+    title: str,
+    state: object,
+    details: tuple[object, ...] = (None, None, None, None, None, None),
 ) -> dict[str, object]:
-    """Build one public group with nullable step, round and elapsed fields."""
-    step, round_number, elapsed = details
+    """Build one public group with nullable progress and duration fields."""
+    step, round_number, elapsed, started, ended, duration = details
     return {
         "id": group_id,
         "title": title,
@@ -137,6 +180,9 @@ def _public_group(
         "step": step,
         "round": round_number,
         "elapsed_seconds": elapsed,
+        "started": started,
+        "ended": ended,
+        "duration_seconds": duration,
     }
 
 
@@ -196,40 +242,61 @@ class PlanProgressReader:
             return tuple("" for _ in spec.group_ids)
         return tuple(group.title for group in parsed)
 
-    def _read_progress(self, order_id: str, spec: _OrderSpec) -> tuple[_ProgressGroup, ...] | None:
+    def _read_plan_name(self, spec: _OrderSpec) -> str | None:
+        """Read a valid plan's optional name from its first line only."""
+        try:
+            content = _read_file(self._plans_dir / spec.plan)
+            _parse_plan(content, spec.group_ids)
+            lines = content.decode("utf-8").splitlines()
+        except (OSError, ValueError, RecursionError, TypeError):
+            return None
+        if not lines:
+            return None
+        prefix = "# Plan: "
+        first_line = lines[0]
+        if not first_line.startswith(prefix):
+            return None
+        name = first_line[len(prefix) :]
+        return name if name.strip() else None
+
+    def _read_progress(self, order_id: str, spec: _OrderSpec) -> _ProgressSnapshot | None:
         """Read valid progress for the selected order, or None for fallback groups."""
         try:
             return _parse_progress(_read_json(self._queue_dir / f"{order_id}.progress"), spec)
         except (OSError, ValueError, RecursionError, TypeError):
             return None
 
+    @staticmethod
     def _build_groups(
-        self,
         spec: _OrderSpec,
         titles: tuple[str, ...],
-        progress: tuple[_ProgressGroup, ...] | None,
+        progress: _ProgressSnapshot | None,
         running: bool,
+        request_time: int,
     ) -> list[dict[str, object]]:
         """Build public groups and apply finished-order state transitions."""
         if progress is None:
             return [_public_group(group_id, title, None) for group_id, title in zip(spec.group_ids, titles)]
         groups: list[dict[str, object]] = []
-        for group_id, title, progress_group in zip(spec.group_ids, titles, progress):
+        for group_id, title, progress_group in zip(spec.group_ids, titles, progress.groups):
             state = progress_group.state
-            details = (None, None, None)
-            if running and state == "running":
-                started = progress_group.started
-                elapsed = max(0, int(self.clock()) - started) if started is not None else None
-                details = (progress_group.step, progress_group.round, elapsed)
-            elif not running and state in {"running", "waiting"}:
+            running_group = running and state == "running"
+            if not running and state in {"running", "waiting"}:
                 state = "stopped"
+            elapsed, duration = _group_timing(progress_group, state, running_group, request_time, progress.updated)
+            details = (
+                progress_group.step if running_group else None,
+                progress_group.round if running_group else None,
+                elapsed,
+                progress_group.started,
+                progress_group.ended,
+                duration,
+            )
             groups.append(_public_group(group_id, title, state, details))
         return groups
 
     @staticmethod
-    def _finished_state(
-        status: _Status, progress: tuple[_ProgressGroup, ...] | None, states: list[object]
-    ) -> str | None:
+    def _finished_state(status: _Status, progress: _ProgressSnapshot | None, states: list[object]) -> str | None:
         """Derive a finished order result without treating done as success."""
         if progress is not None and "rejected" in states:
             return "rejected"
@@ -241,20 +308,29 @@ class PlanProgressReader:
             return "stopped"
         return "done" if all(state == "done" for state in states) else None
 
-    def _build_order(self, selected: tuple[str, _Status, _OrderSpec]) -> dict[str, object]:
+    def _build_order(self, selected: tuple[str, _Status, _OrderSpec], request_time: int) -> dict[str, object]:
         """Build one public order from its validated queue and plan snapshots."""
         order_id, status, spec = selected
         titles = self._read_titles(spec)
         progress = self._read_progress(order_id, spec)
         running = status.kind == "running"
-        groups = self._build_groups(spec, titles, progress, running)
+        groups = self._build_groups(spec, titles, progress, running, request_time)
         state = "running" if running else self._finished_state(status, progress, [group["state"] for group in groups])
-        return {"id": order_id, "plan": spec.plan, "state": state, "groups": groups}
+        return {
+            "id": order_id,
+            "plan": spec.plan,
+            "name": self._read_plan_name(spec),
+            "started": _order_started(order_id),
+            "state": state,
+            "groups": groups,
+        }
 
-    def read(self, group_running: bool | None) -> dict[str, object]:
+    def read(self, group_running: bool | None, request_time: int | None = None) -> dict[str, object]:
         """Return one displayed order and waiting orders from a fresh snapshot."""
+        if request_time is None:
+            request_time = int(self.clock())
         statuses: list[tuple[str, _Status]] = []
-        waiting: list[dict[str, str]] = []
+        waiting: list[dict[str, object]] = []
         for order_id in self._candidate_ids():
             status = self._read_status(order_id, group_running)
             if status is None:
@@ -263,8 +339,16 @@ class PlanProgressReader:
             if status.kind == "waiting":
                 spec = self._read_spec(order_id)
                 if spec is not None:
-                    waiting.append({"id": order_id, "plan": spec.plan, "reason": status.reason})
+                    waiting.append(
+                        {
+                            "id": order_id,
+                            "plan": spec.plan,
+                            "name": self._read_plan_name(spec),
+                            "started": _order_started(order_id),
+                            "reason": status.reason,
+                        }
+                    )
         selected = self._select_order(statuses)
-        order = self._build_order(selected) if selected is not None else None
+        order = self._build_order(selected, request_time) if selected is not None else None
         waiting.sort(key=lambda item: item["id"])
         return {"order": order, "waiting": waiting}

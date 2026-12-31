@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import pytest
 
 from roost.app import create_app
 from roost.config import BotConfig, Settings
@@ -114,6 +115,8 @@ def test_usage_route_returns_the_complete_response(tmp_path: Path) -> None:
     all_time = [TokenUsage("bot-planner", 19, 20, 21), None, TokenUsage("bot-reviewer", 22, 23, 24), None, None]
     history.read.return_value = HistoryTotals(since=100, usages=all_time)
     dependencies = replace(_dependencies(tmp_path), token_history=history)
+    dependencies.proc_dir.mkdir()
+    (dependencies.proc_dir / "uptime").write_text("123.99 456.78", encoding="utf-8")
     sensor = tmp_path / "hwmon" / "hwmon0"
     sensor.mkdir(parents=True)
     (sensor / "name").write_text("coretemp", encoding="utf-8")
@@ -148,6 +151,7 @@ def test_usage_route_returns_the_complete_response(tmp_path: Path) -> None:
         "plug": None,
         "cpu_temperature_c": 61.5,
         "model_speed": None,
+        "uptime_seconds": 123,
     }
     assert day_start.call_args_list == [call(_NOW), call(_NOW, days_back=6), call(_NOW, days_back=29)]
     assert tokens.call_args_list == [
@@ -160,6 +164,54 @@ def test_usage_route_returns_the_complete_response(tmp_path: Path) -> None:
         dependencies.proc_dir, dependencies.powercap_dir, dependencies.sleep, dependencies.clock
     )
     read_gpus.assert_called_once_with(dependencies.runner, dependencies.powercap_dir.parent / "drm")
+
+
+def test_collect_usage_preserves_zero_uptime(tmp_path: Path) -> None:
+    """A zero uptime remains a valid integer instead of becoming null."""
+    dependencies = _dependencies(tmp_path)
+    dependencies.proc_dir.mkdir()
+    (dependencies.proc_dir / "uptime").write_text("0 0", encoding="utf-8")
+
+    with (
+        patch("roost.usage._safe_read", return_value=None),
+        patch("roost.usage.read_model_speed", return_value=None),
+    ):
+        result = collect_usage(dependencies)
+
+    assert result["uptime_seconds"] == 0
+
+
+@pytest.mark.parametrize("unreadable", [False, True], ids=["missing", "unreadable"])
+def test_collect_usage_marks_uptime_read_failures_null(tmp_path: Path, unreadable: bool) -> None:
+    """Missing and unreadable uptime files produce a safe null value."""
+    dependencies = _dependencies(tmp_path)
+    dependencies.proc_dir.mkdir()
+    if unreadable:
+        (dependencies.proc_dir / "uptime").mkdir()
+
+    with (
+        patch("roost.usage._safe_read", return_value=None),
+        patch("roost.usage.read_model_speed", return_value=None),
+    ):
+        result = collect_usage(dependencies)
+
+    assert result["uptime_seconds"] is None
+
+
+@pytest.mark.parametrize("content", ["", "not-a-number", "-1 0", "nan 0", "inf 0"])
+def test_collect_usage_marks_invalid_uptime_null(tmp_path: Path, content: str) -> None:
+    """Empty, malformed, negative and non-finite uptime values produce null."""
+    dependencies = _dependencies(tmp_path)
+    dependencies.proc_dir.mkdir()
+    (dependencies.proc_dir / "uptime").write_text(content, encoding="utf-8")
+
+    with (
+        patch("roost.usage._safe_read", return_value=None),
+        patch("roost.usage.read_model_speed", return_value=None),
+    ):
+        result = collect_usage(dependencies)
+
+    assert result["uptime_seconds"] is None
 
 
 def test_usage_route_keeps_all_time_after_source_session_deletion(tmp_path: Path) -> None:

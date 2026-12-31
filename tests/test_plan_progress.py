@@ -1,6 +1,8 @@
 """Tests for safe planner order progress reading."""
 
 import json
+import os
+import time
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -17,10 +19,24 @@ NEW_WAITING = "20261231-020000"
 PLAN_NAME = "plan-x.md"
 GROUPS = ("35a", "35b", "35c")
 DEEP_JSON = b'{"plan":"plan-x.md","groups":["35a"],"extra":' + b"[" * 2000 + b"0" + b"]" * 2000 + b"}"
-NULL_DETAILS = {"step": None, "round": None, "elapsed_seconds": None}
+NULL_DETAILS = {
+    "step": None,
+    "round": None,
+    "elapsed_seconds": None,
+    "started": None,
+    "ended": None,
+    "duration_seconds": None,
+}
 VALID_PROGRESS = {"step": None, "round": 0, "started": None, "ended": None}
-RUNNING_DETAILS = {"step": "review", "round": 2, "elapsed_seconds": 720}
-FUTURE_DETAILS = RUNNING_DETAILS | {"elapsed_seconds": 0}
+RUNNING_DETAILS = {
+    "step": "review",
+    "round": 2,
+    "elapsed_seconds": 720,
+    "started": 280,
+    "ended": None,
+    "duration_seconds": 720,
+}
+FUTURE_DETAILS = RUNNING_DETAILS | {"started": 1100, "elapsed_seconds": 0, "duration_seconds": 0}
 RUNNING_CASE = ("running", None, ("done", "running", "waiting"), ["done", "running", "waiting"])
 INTERRUPTED_CASE = ("stopped", None, ("done", "running", "waiting"), ["done", "stopped", "stopped"])
 DONE_CASE = ("done", None, ("done", "done", "done"), ["done", "done", "done"])
@@ -78,9 +94,11 @@ def test_running_order_returns_exact_group_progress(tmp_path: Path) -> None:
         "order": {
             "id": ORDER_ID,
             "plan": PLAN_NAME,
+            "name": None,
+            "started": 1798689600,
             "state": "running",
             "groups": [
-                {"id": "35a", "title": "Title 35a", "state": "done", **NULL_DETAILS},
+                {"id": "35a", "title": "Title 35a", "state": "done", **NULL_DETAILS, "ended": 900},
                 {"id": "35b", "title": "Title 35b", "state": "running", **RUNNING_DETAILS},
                 {"id": "35c", "title": "Title 35c", "state": "waiting", **NULL_DETAILS},
             ],
@@ -88,6 +106,92 @@ def test_running_order_returns_exact_group_progress(tmp_path: Path) -> None:
         "waiting": [],
     }
     assert reader.read(None) == expected
+
+
+def test_plan_name_and_order_started_are_exposed(tmp_path: Path) -> None:
+    """A valid first plan line supplies the display name and the id supplies UTC start."""
+    queue = _write_order(tmp_path)
+    plan = queue.parent / "plans" / PLAN_NAME
+    plan.write_text("# Plan: Quarterly report\n" + plan.read_text(encoding="utf-8"), encoding="utf-8")
+
+    order = _order(PlanProgressReader(tmp_path / "bots").read(None, request_time=1000))
+
+    assert order["name"] == "Quarterly report"
+    assert order["started"] == 1798689600
+
+
+def test_legacy_plan_keeps_names_and_titles_without_a_plan_line(tmp_path: Path) -> None:
+    """An old plan keeps its legacy fields while its optional name is null."""
+    _write_order(tmp_path)
+
+    order = _order(PlanProgressReader(tmp_path / "bots").read(None, request_time=1000))
+
+    assert order["name"] is None
+    assert order["started"] == 1798689600
+    assert order["plan"] == PLAN_NAME
+    assert [group["title"] for group in order["groups"]] == ["Title 35a", "Title 35b", "Title 35c"]
+
+
+@pytest.mark.parametrize(("prefix", "suffix"), [("# Plan: \n", ""), ("", "\n# Plan: Later\n")])
+def test_plan_name_requires_a_nonempty_first_line(tmp_path: Path, prefix: str, suffix: str) -> None:
+    """Only a nonempty first-line plan title supplies the optional name."""
+    queue = _write_order(tmp_path)
+    plan = queue.parent / "plans" / PLAN_NAME
+    plan.write_text(prefix + plan.read_text(encoding="utf-8") + suffix, encoding="utf-8")
+
+    order = _order(PlanProgressReader(tmp_path / "bots").read(None, request_time=1000))
+
+    assert order["name"] is None
+
+
+def test_waiting_order_exposes_plan_name_and_started(tmp_path: Path) -> None:
+    """Waiting entries use the same validated plan name and UTC id timestamp."""
+    queue = _write_order(tmp_path, status="waiting: approval\n")
+    plan = queue.parent / "plans" / PLAN_NAME
+    plan.write_text("# Plan: Quarterly report\n" + plan.read_text(encoding="utf-8"), encoding="utf-8")
+
+    result = PlanProgressReader(tmp_path / "bots").read(None, request_time=1000)
+
+    assert result["waiting"] == [
+        {
+            "id": ORDER_ID,
+            "plan": PLAN_NAME,
+            "name": "Quarterly report",
+            "started": 1798689600,
+            "reason": "approval",
+        }
+    ]
+
+
+def test_order_started_is_utc_in_process_timezone(tmp_path: Path) -> None:
+    """The id timestamp is UTC even when the process uses another timezone."""
+    _write_order(tmp_path, order_id="20260102-030405", status="waiting: approval\n")
+    previous_tz = os.environ.get("TZ")
+    try:
+        os.environ["TZ"] = "Europe/Warsaw"
+        time.tzset()
+        result = PlanProgressReader(tmp_path / "bots").read(None, request_time=1000)
+        assert result["waiting"][0]["started"] == 1767323045
+    finally:
+        if previous_tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = previous_tz
+        time.tzset()
+
+
+@pytest.mark.parametrize("order_id", ["20261313-040000", "20260230-040000"])
+def test_invalid_order_id_has_null_started_and_ignores_mtime(tmp_path: Path, order_id: str) -> None:
+    """Invalid calendar ids never fall back to file modification times."""
+    queue = _write_order(tmp_path, order_id=order_id, status="waiting: approval\n")
+    for suffix in ("json", "status"):
+        os.utime(queue / f"{order_id}.{suffix}", (1, 1))
+
+    result = PlanProgressReader(tmp_path / "bots").read(None, request_time=1000)
+
+    assert result["waiting"] == [
+        {"id": order_id, "plan": PLAN_NAME, "name": None, "started": None, "reason": "approval"}
+    ]
 
 
 def test_future_started_time_is_clamped_to_zero(tmp_path: Path) -> None:
@@ -98,6 +202,87 @@ def test_future_started_time_is_clamped_to_zero(tmp_path: Path) -> None:
     (queue / f"{ORDER_ID}.progress").write_text(json.dumps(progress), encoding="utf-8")
     order = _order(PlanProgressReader(tmp_path / "bots", clock=lambda: 1000.0).read(None))
     assert order["groups"][1] == {"id": "35b", "title": "Title 35b", "state": "running", **FUTURE_DETAILS}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("done", 100, 700, None, 600),
+        ("rejected", 100, 700, None, 600),
+        ("stopped", 100, None, 250, 150),
+        ("done", 100, None, None, None),
+        ("waiting", 100, 700, 250, None),
+        ("done", 100, 50, 250, 0),
+        ("done", 100, None, 50, 0),
+        ("done", None, 700, 250, None),
+    ],
+)
+def test_finished_group_duration_uses_fixed_timestamps(
+    tmp_path: Path, case: tuple[str, int | None, int | None, int | None, int | None]
+) -> None:
+    """Finished groups use ended or updated once and never use the request clock."""
+    state, started, ended, updated, expected = case
+    states = (state, "done", "done")
+    queue = _write_order(tmp_path, progress_states=states)
+    progress = _progress(GROUPS, states)
+    progress["updated"] = updated
+    progress["groups"][0].update({"started": started, "ended": ended})
+    (queue / f"{ORDER_ID}.progress").write_text(json.dumps(progress), encoding="utf-8")
+
+    group = _order(PlanProgressReader(tmp_path / "bots").read(None, request_time=1000))["groups"][0]
+
+    assert group["started"] == started
+    assert group["ended"] == ended
+    assert group["duration_seconds"] == expected
+    assert group["elapsed_seconds"] is None
+
+
+def test_running_group_uses_request_time_for_both_durations(tmp_path: Path) -> None:
+    """Running elapsed and duration values share the supplied request timestamp."""
+    states = ("done", "running", "waiting")
+    queue = _write_order(tmp_path, progress_states=states)
+    progress = _progress(GROUPS, states)
+    progress["groups"][1].update({"step": "review", "round": 2, "started": 1704067200})
+    (queue / f"{ORDER_ID}.progress").write_text(json.dumps(progress), encoding="utf-8")
+
+    group = _order(PlanProgressReader(tmp_path / "bots").read(None, request_time=1704070800))["groups"][1]
+
+    assert group["elapsed_seconds"] == 3600
+    assert group["duration_seconds"] == 3600
+
+
+def test_finished_group_without_ended_or_updated_has_null_duration(tmp_path: Path) -> None:
+    """Missing fixed timestamps never turn into a growing duration."""
+    states = ("done", "done", "done")
+    queue = _write_order(tmp_path, progress_states=states)
+    progress = _progress(GROUPS, states)
+    del progress["updated"]
+    progress["groups"][0]["started"] = 100
+    del progress["groups"][0]["ended"]
+    (queue / f"{ORDER_ID}.progress").write_text(json.dumps(progress), encoding="utf-8")
+
+    group = _order(PlanProgressReader(tmp_path / "bots").read(None, request_time=1000))["groups"][0]
+
+    assert group["state"] == "done"
+    assert group["duration_seconds"] is None
+
+
+@pytest.mark.parametrize("updated", ["bad", -1, True, 1.5])
+def test_invalid_updated_preserves_states_and_nulls_duration(tmp_path: Path, updated: object) -> None:
+    """An invalid update time does not erase otherwise valid legacy group state."""
+    states = ("done", "done", "done")
+    queue = _write_order(tmp_path, progress_states=states)
+    progress = _progress(GROUPS, states)
+    progress["updated"] = updated
+    progress["groups"][0]["started"] = 100
+    (queue / f"{ORDER_ID}.progress").write_text(json.dumps(progress), encoding="utf-8")
+
+    group = _order(PlanProgressReader(tmp_path / "bots").read(None, request_time=1000))["groups"][0]
+
+    assert group["state"] == "done"
+    assert group["started"] == 100
+    assert group["duration_seconds"] is None
+    assert group["elapsed_seconds"] is None
 
 
 @pytest.mark.parametrize(
@@ -126,7 +311,15 @@ def test_status_prefixes_select_the_expected_display(
     if waiting_reason is not None:
         assert result == {
             "order": None,
-            "waiting": [{"id": ORDER_ID, "plan": PLAN_NAME, "reason": waiting_reason}],
+            "waiting": [
+                {
+                    "id": ORDER_ID,
+                    "plan": PLAN_NAME,
+                    "name": None,
+                    "started": 1798689600,
+                    "reason": waiting_reason,
+                }
+            ],
         }
     elif order_state is None:
         assert result == {"order": None, "waiting": []}
@@ -147,8 +340,20 @@ def test_waiting_orders_are_oldest_first_and_never_the_order(tmp_path: Path) -> 
 
     assert _order(result)["id"] == ORDER_ID
     assert result["waiting"] == [
-        {"id": OLD_WAITING, "plan": PLAN_NAME, "reason": "approval"},
-        {"id": NEW_WAITING, "plan": PLAN_NAME, "reason": "queue"},
+        {
+            "id": OLD_WAITING,
+            "plan": PLAN_NAME,
+            "name": None,
+            "started": 1798678800,
+            "reason": "approval",
+        },
+        {
+            "id": NEW_WAITING,
+            "plan": PLAN_NAME,
+            "name": None,
+            "started": 1798682400,
+            "reason": "queue",
+        },
     ]
 
 
@@ -178,6 +383,8 @@ def test_done_result_requires_valid_progress(tmp_path: Path, with_progress: bool
     assert order["state"] == expected_state
     assert [group["title"] for group in order["groups"]] == ["Title 35a", "Title 35b", "Title 35c"]
     assert [group["state"] for group in order["groups"]] == expected_states
+    if not with_progress:
+        assert [(g["started"], g["ended"], g["duration_seconds"]) for g in order["groups"]] == [(None, None, None)] * 3
 
 
 @pytest.mark.parametrize(
@@ -212,6 +419,9 @@ def test_bad_progress_nulls_all_group_states(tmp_path: Path, raw: bytes) -> None
     assert order["state"] is None
     assert [group["state"] for group in order["groups"]] == [None, None, None]
     assert [group["title"] for group in order["groups"]] == ["Title 35a", "Title 35b", "Title 35c"]
+    assert [(group["started"], group["ended"], group["duration_seconds"]) for group in order["groups"]] == [
+        (None, None, None)
+    ] * 3
 
 
 @pytest.mark.parametrize("target", ["json", "progress"])
@@ -252,7 +462,11 @@ def test_bad_plan_keeps_the_order_with_empty_titles(tmp_path: Path, kind: str) -
     if kind == "missing":
         plan.unlink()
     elif kind == "bad":
-        plan.write_text("no group header\n", encoding="utf-8")
+        plan_text = plan.read_text(encoding="utf-8")
+        plan.write_text(
+            "# Plan: Quarterly report\n" + plan_text.replace("## Group 35a — Title 35a", "no group header", 1),
+            encoding="utf-8",
+        )
     elif kind == "symlink":
         outside = tmp_path / "outside.plan"
         outside.write_text("outside secret", encoding="utf-8")
@@ -264,6 +478,7 @@ def test_bad_plan_keeps_the_order_with_empty_titles(tmp_path: Path, kind: str) -
 
     order = _order(PlanProgressReader(tmp_path / "bots").read(None))
     assert [group["title"] for group in order["groups"]] == ["", "", ""]
+    assert order["name"] is None
     assert "outside secret" not in str(order)
 
 
@@ -303,6 +518,9 @@ def test_invalid_progress_shape_nulls_group_states(tmp_path: Path, kind: str) ->
     order = _order(PlanProgressReader(tmp_path / "bots").read(None))
     assert order["state"] is None
     assert [group["state"] for group in order["groups"]] == [None, None, None]
+    assert [(group["started"], group["ended"], group["duration_seconds"]) for group in order["groups"]] == [
+        (None, None, None)
+    ] * 3
 
 
 def test_only_twenty_newest_status_files_are_opened(tmp_path: Path) -> None:

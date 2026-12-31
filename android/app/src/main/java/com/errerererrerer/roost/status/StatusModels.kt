@@ -36,7 +36,9 @@ data class PlanOrder(
     val id: String,
     val plan: String,
     val state: String? = null,
-    val groups: List<PlanGroup> = emptyList()
+    val groups: List<PlanGroup> = emptyList(),
+    @SerialName("name") val name: String? = null,
+    @SerialName("started") val started: Long? = null
 )
 
 @Serializable
@@ -46,14 +48,19 @@ data class PlanGroup(
     val state: String? = null,
     val step: String? = null,
     val round: Int? = null,
-    @SerialName("elapsed_seconds") val elapsedSeconds: Long? = null
+    @SerialName("elapsed_seconds") val elapsedSeconds: Long? = null,
+    @SerialName("started") val started: Long? = null,
+    @SerialName("ended") val ended: Long? = null,
+    @SerialName("duration_seconds") val durationSeconds: Long? = null
 )
 
 @Serializable
 data class WaitingOrder(
     val id: String,
     val plan: String,
-    val reason: String
+    val reason: String,
+    @SerialName("name") val name: String? = null,
+    @SerialName("started") val started: Long? = null
 )
 
 private val botNamePattern = Regex("^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -67,7 +74,8 @@ data class ServerStatus(
     val models: List<ModelInfo> = emptyList(),
     val approvals: Boolean = true,
     val photos: Boolean? = null,
-    @SerialName("plan_progress") val planProgress: PlanProgress? = null
+    @SerialName("plan_progress") val planProgress: PlanProgress? = null,
+    @SerialName("request_time") val requestTime: Long? = null
 ) {
     fun botEntries(): List<BotEntry> {
         val seen = mutableSetOf<String>()

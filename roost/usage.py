@@ -1,5 +1,6 @@
 """Aggregate token and hardware usage for the signed usage endpoint."""
 
+import math
 import sqlite3
 import subprocess
 import time
@@ -83,6 +84,20 @@ def _safe_read(reader: Callable[[], object]) -> object:
         return None
 
 
+def _read_uptime(proc_dir: Path) -> int | None:
+    """Read valid non-negative uptime seconds, truncating fractional seconds."""
+    try:
+        fields = (proc_dir / "uptime").read_text(encoding="utf-8").split()
+        if not fields:
+            return None
+        seconds = float(fields[0])
+    except (OSError, ValueError):
+        return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return int(seconds)
+
+
 def collect_usage(dependencies: UsageDependencies) -> dict[str, object]:
     """Collect all token windows and current hardware usage."""
     now = dependencies.clock()
@@ -119,6 +134,7 @@ def collect_usage(dependencies: UsageDependencies) -> dict[str, object]:
         ),
         "cpu_temperature_c": _safe_read(partial(read_cpu_temperature, dependencies.powercap_dir.parent / "hwmon")),
         "model_speed": read_model_speed(dependencies.model_url, dependencies.sleep, time.monotonic),
+        "uptime_seconds": _read_uptime(dependencies.proc_dir),
     }
 
 

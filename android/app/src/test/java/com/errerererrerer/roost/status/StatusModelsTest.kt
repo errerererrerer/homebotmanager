@@ -246,6 +246,102 @@ class StatusModelsTest {
     }
 
     @Test
+    fun parsesNewOptionalStatusAndPlanFields() {
+        val body = """
+            {
+              "mode": "mistral",
+              "bots": [],
+              "queue_held": false,
+              "group_running": true,
+              "request_time": 1767323045,
+              "plan_progress": {
+                "order": {
+                  "id": "20261231-040000",
+                  "plan": "plan-x.md",
+                  "state": "running",
+                  "name": "Quarterly report",
+                  "started": 1767323045,
+                  "groups": [
+                    {
+                      "id": "35b",
+                      "title": "Coder",
+                      "state": "running",
+                      "started": 1767323100,
+                      "ended": 1767323200,
+                      "duration_seconds": 100,
+                      "unknown_group_key": "ignored"
+                    }
+                  ],
+                  "unknown_order_key": "ignored"
+                },
+                "waiting": [
+                  {
+                    "id": "20261231-050000",
+                    "plan": "plan-y.md",
+                    "reason": "approval",
+                    "name": "Waiting report",
+                    "started": 1767323300,
+                    "unknown_waiting_key": true
+                  }
+                ],
+                "unknown_progress_key": "ignored"
+              },
+              "unknown_status_key": "ignored"
+            }
+        """.trimIndent()
+
+        val status = requireNotNull(parseStatus(body))
+        val progress = requireNotNull(status.planProgress)
+        val order = requireNotNull(progress.order)
+        val group = order.groups.single()
+        val waiting = progress.waiting.single()
+
+        assertEquals(1767323045L, status.requestTime)
+        assertEquals("Quarterly report", order.name)
+        assertEquals(1767323045L, order.started)
+        assertEquals(1767323100L, group.started)
+        assertEquals(1767323200L, group.ended)
+        assertEquals(100L, group.durationSeconds)
+        assertEquals("Waiting report", waiting.name)
+        assertEquals(1767323300L, waiting.started)
+    }
+
+    @Test
+    fun oldResponseDefaultsAllNewOptionalFieldsToNull() {
+        val status = requireNotNull(parseStatus(planProgressJson))
+        val progress = requireNotNull(status.planProgress)
+        val order = requireNotNull(progress.order)
+        val group = order.groups.single()
+        val waiting = progress.waiting.single()
+
+        assertEquals(null, status.requestTime)
+        assertEquals(null, order.name)
+        assertEquals(null, order.started)
+        assertEquals(null, group.started)
+        assertEquals(null, group.ended)
+        assertEquals(null, group.durationSeconds)
+        assertEquals(null, waiting.name)
+        assertEquals(null, waiting.started)
+    }
+
+    @Test
+    fun existingPositionalConstructorsKeepNewFieldDefaults() {
+        val status = ServerStatus("mistral", emptyList(), false, false)
+        val order = PlanOrder("20261231-040000", "plan-x.md")
+        val group = PlanGroup("35b", "Coder")
+        val waiting = WaitingOrder("20261231-050000", "plan-y.md", "queue")
+
+        assertEquals(null, status.requestTime)
+        assertEquals(null, order.name)
+        assertEquals(null, order.started)
+        assertEquals(null, group.started)
+        assertEquals(null, group.ended)
+        assertEquals(null, group.durationSeconds)
+        assertEquals(null, waiting.name)
+        assertEquals(null, waiting.started)
+    }
+
+    @Test
     fun rejectsMissingRequiredFieldAndNonJson() {
         val withoutMode = fullStatusJson.replace("\"mode\": \"mistral\",", "")
 

@@ -1,6 +1,9 @@
 package com.errerererrerer.roost.status
 
 import com.errerererrerer.roost.R
+import com.errerererrerer.roost.formatDateText
+import java.time.ZoneId
+import java.util.Locale
 
 fun visiblePlan(status: ServerStatus): PlanProgress? =
     if (status.approvals) status.planProgress else null
@@ -44,4 +47,61 @@ fun orderResultText(state: String?): Int? = when (state) {
     "rejected" -> R.string.plan_result_rejected
     "stopped" -> R.string.plan_result_stopped
     else -> null
+}
+
+fun planDisplayName(order: PlanOrder): String {
+    val name = order.name
+    return if (name.isNullOrEmpty()) order.plan else name
+}
+
+fun waitingDisplayName(order: WaitingOrder): String {
+    val name = order.name
+    return if (name.isNullOrEmpty()) order.plan else name
+}
+
+fun planNowGroupLabel(group: PlanGroup, order: PlanOrder): String =
+    if (order.name.isNullOrEmpty()) group.id else group.title
+
+data class PlanDateMarker(
+    val groupIndex: Int,
+    val date: String
+)
+
+fun planDateMarkers(order: PlanOrder, locale: Locale, zone: ZoneId): List<PlanDateMarker> {
+    val markers = mutableListOf<PlanDateMarker>()
+    var previousDate = order.started?.let { formatDateText(it, locale, zone) }
+
+    for ((index, group) in order.groups.withIndex()) {
+        val started = group.started
+        if (started == null || group.state == "waiting") continue
+        val date = formatDateText(started, locale, zone)
+        if (date != previousDate) {
+            markers.add(PlanDateMarker(index, date))
+        }
+        previousDate = date
+    }
+    return markers
+}
+
+fun groupDurationSeconds(
+    group: PlanGroup,
+    requestTime: Long?,
+    elapsedSinceResponseSeconds: Long = 0
+): Long? {
+    val started = group.started
+    val ended = group.ended
+    val requestDuration = if (started != null && requestTime != null) requestTime - started else null
+    val endDuration = if (started != null && ended != null) ended - started else null
+    val base = when (group.state) {
+        "waiting" -> return null
+        "running" -> group.durationSeconds ?: group.elapsedSeconds ?: requestDuration
+        "done", "rejected", "stopped" -> group.durationSeconds ?: endDuration
+        else -> null
+    } ?: return null
+    val total = if (group.state == "running") {
+        base + elapsedSinceResponseSeconds.coerceAtLeast(0L)
+    } else {
+        base
+    }
+    return total.coerceAtLeast(0L)
 }

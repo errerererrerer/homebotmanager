@@ -6,6 +6,11 @@
     <string name="not_paired">This phone is not paired yet</string>
     <string name="cancel">Cancel</string>
     <string name="status_title">Bot status</string>
+    <string name="settings_open">Open settings</string>
+    <string name="settings_back">Back to the previous tab</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_version">Version: %1$s</string>
+    <string name="settings_version_unknown">unknown</string>
     <string name="model_mixed">No model is fully ready</string>
     <string name="model_active">running</string>
     <string name="model_inactive">off</string>
@@ -25,6 +30,9 @@
     <string name="plan_now_idle">The bots are waiting for a task</string>
     <string name="plan_groups_done">%1$d of %2$d groups done</string>
     <string name="plan_step_minutes">%1$s, %2$d min</string>
+    <string name="plan_started">Started: %1$s</string>
+    <string name="plan_duration_minutes">%1$d min</string>
+    <string name="plan_duration_hours_minutes">%1$d h %2$d min</string>
     <string name="plan_round">round %1$d</string>
     <string name="plan_waiting_approval">waiting for approval</string>
     <string name="plan_waiting_queue">waiting in the queue</string>
@@ -138,6 +146,9 @@
     <string name="usage_title">Usage</string>
     <string name="usage_no_data">No data</string>
     <string name="usage_no_data_named">%1$s: no data</string>
+    <string name="usage_uptime_days">PC uptime: %1$d days, %2$d hours, %3$d minutes</string>
+    <string name="usage_uptime_hours">PC uptime: %1$d hours, %2$d minutes</string>
+    <string name="usage_uptime_minutes">PC uptime: %1$d minutes</string>
     <string name="usage_cpu_power_label">CPU power</string>
     <string name="usage_ram_label">RAM</string>
     <string name="usage_ram_usage_label">RAM usage</string>

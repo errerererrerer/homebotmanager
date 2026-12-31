@@ -1,13 +1,10 @@
 package com.errerererrerer.roost.home
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.Button
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -20,7 +17,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -34,11 +30,9 @@ import com.errerererrerer.roost.chat.ChatScreen
 import com.errerererrerer.roost.chat.chatViewModel
 import com.errerererrerer.roost.language.LanguageManager
 import com.errerererrerer.roost.language.LanguageOption
-import com.errerererrerer.roost.language.LanguageSelector
 import com.errerererrerer.roost.mode.ModeCard
 import com.errerererrerer.roost.mode.ModeState
 import com.errerererrerer.roost.mode.ModeViewModel
-import com.errerererrerer.roost.notices.NoticeCard
 import com.errerererrerer.roost.notices.NoticeService
 import com.errerererrerer.roost.notices.NoticeTarget
 import com.errerererrerer.roost.pairing.Pairing
@@ -74,14 +68,22 @@ fun HomeScreen(
         ModeViewModel(container.signedClient(pairing))
     }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val showSettings = rememberSaveable { mutableStateOf(false) }
+    val watchUnread = shouldWatchStatus(
+        tab = HomeTab.CHAT,
+        statusLoaded = statusState.status != null,
+        settingsOpen = showSettings.value
+    )
     // The activity ViewModelStore keeps one model for each device and bot key.
     val unreadByBot = bots.map { bot ->
         key(bot.name) {
             val botViewModel = chatViewModel(pairing, bot.name, container)
             val unread by botViewModel.unread.collectAsStateWithLifecycle(initialValue = 0)
-            LaunchedEffect(lifecycleOwner, botViewModel) {
-                lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                    botViewModel.watchRemote(15_000)
+            LaunchedEffect(lifecycleOwner, botViewModel, watchUnread) {
+                if (watchUnread) {
+                    lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        botViewModel.watchRemote(15_000)
+                    }
                 }
             }
             bot.name to unread
@@ -89,7 +91,6 @@ fun HomeScreen(
     }.toMap()
     val totalUnread = unreadByBot.values.sum()
     val modeState by modeViewModel.state.collectAsStateWithLifecycle()
-    val showUnpairDialog = remember { mutableStateOf(false) }
     val showModeDialog = remember { mutableStateOf(false) }
     val requestedMode = rememberSaveable { mutableStateOf<String?>(null) }
     val selectedTab = rememberSaveable { mutableStateOf(HomeTab.STATUS) }
@@ -110,6 +111,9 @@ fun HomeScreen(
         }
     }
     LaunchedEffect(noticeTarget) {
+        if (noticeTarget != null) {
+            showSettings.value = false
+        }
         when (val target = noticeTarget) {
             is NoticeTarget.Approvals -> {
                 selectedTab.value = HomeTab.APPROVALS
@@ -132,9 +136,15 @@ fun HomeScreen(
         }
     }
 
-    val watchStatus = displayedTab == HomeTab.STATUS ||
-        displayedTab == HomeTab.CHAT || statusState.status == null
-    val watchUsage = selectedTab.value == HomeTab.USAGE
+    val watchStatus = shouldWatchStatus(
+        tab = displayedTab,
+        statusLoaded = statusState.status != null,
+        settingsOpen = showSettings.value
+    )
+    val watchUsage = shouldWatchUsage(
+        tab = selectedTab.value,
+        settingsOpen = showSettings.value
+    )
     val currentStatusInterval = statusInterval(displayedTab)
 
     LaunchedEffect(lifecycleOwner, statusViewModel, watchStatus, currentStatusInterval) {
@@ -170,7 +180,7 @@ fun HomeScreen(
         modeState = modeState,
         requestedMode = requestedMode,
         showModeDialog = showModeDialog,
-        showUnpairDialog = showUnpairDialog,
+        showSettings = showSettings,
         selectedTab = selectedTab,
         noticeTarget = noticeTarget,
         displayedTab = displayedTab,
@@ -185,9 +195,7 @@ fun HomeScreen(
         requestedMode = requestedMode,
         modeViewModel = modeViewModel,
         approvalPrompt = approvalPrompt,
-        unlockTitle = unlockTitle,
-        showUnpairDialog = showUnpairDialog,
-        onUnpair = onUnpair
+        unlockTitle = unlockTitle
     )
 }
 
@@ -209,7 +217,7 @@ private fun HomeContent(
     modeState: ModeState,
     requestedMode: MutableState<String?>,
     showModeDialog: MutableState<Boolean>,
-    showUnpairDialog: MutableState<Boolean>,
+    showSettings: MutableState<Boolean>,
     selectedTab: MutableState<HomeTab>,
     noticeTarget: NoticeTarget?,
     displayedTab: HomeTab,
@@ -219,7 +227,23 @@ private fun HomeContent(
     usageScrollState: ScrollState
 ) {
     Column(modifier = modifier.fillMaxSize()) {
-        if (displayedTab == HomeTab.STATUS) {
+        if (showSettings.value) {
+            SettingsScreen(
+                pairing = pairing,
+                languageManager = languageManager,
+                onLanguageChange = onLanguageChange,
+                noticeStore = container.noticeStore,
+                onBack = { showSettings.value = false },
+                onUnpair = onUnpair,
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            HomeTopBar(
+                title = homeTabTitle(displayedTab),
+                onOpenSettings = { showSettings.value = true }
+            )
+        }
+        if (!showSettings.value && displayedTab == HomeTab.STATUS) {
             StatusScreen(
                 viewModel = statusViewModel,
                 onPairAgain = onUnpair,
@@ -237,31 +261,9 @@ private fun HomeContent(
                         modifier = Modifier.fillMaxWidth()
                     )
                 },
-                footer = {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        LanguageSelector(
-                            languageManager = languageManager,
-                            onSelect = onLanguageChange,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        NoticeCard(
-                            store = container.noticeStore,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Button(
-                            onClick = { showUnpairDialog.value = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(text = stringResource(R.string.unpair))
-                        }
-                    }
-                },
                 modifier = Modifier.weight(1f)
             )
-        } else if (displayedTab == HomeTab.CHAT) {
+        } else if (!showSettings.value && displayedTab == HomeTab.CHAT) {
             chatSaveableStateHolder.SaveableStateProvider(key = pairing.deviceId) {
                 ChatScreen(
                     pairing = pairing,
@@ -279,7 +281,7 @@ private fun HomeContent(
                     modifier = Modifier.weight(1f)
                 )
             }
-        } else if (displayedTab == HomeTab.USAGE) {
+        } else if (!showSettings.value && displayedTab == HomeTab.USAGE) {
             UsageScreen(
                 viewModel = usageViewModel,
                 onPairAgain = onUnpair,
@@ -287,7 +289,7 @@ private fun HomeContent(
                 botLabels = bots.associate { it.name to it.label },
                 modifier = Modifier.weight(1f)
             )
-        } else if (displayedTab == HomeTab.APPROVALS && approvalsEnabled) {
+        } else if (!showSettings.value && displayedTab == HomeTab.APPROVALS && approvalsEnabled) {
             ApprovalsScreen(
                 pairing = pairing,
                 container = container,
@@ -295,12 +297,14 @@ private fun HomeContent(
                 modifier = Modifier.weight(1f)
             )
         }
-        HomeNavigationBar(
-            selected = displayedTab,
-            approvalsEnabled = approvalsEnabled,
-            totalUnread = totalUnread,
-            onSelect = { selectedTab.value = it }
-        )
+        if (!showSettings.value) {
+            HomeNavigationBar(
+                selected = displayedTab,
+                approvalsEnabled = approvalsEnabled,
+                totalUnread = totalUnread,
+                onSelect = { selectedTab.value = it }
+            )
+        }
     }
 }
 
@@ -310,9 +314,7 @@ private fun HomeDialogs(
     requestedMode: MutableState<String?>,
     modeViewModel: ModeViewModel,
     approvalPrompt: ApprovalPrompt,
-    unlockTitle: String,
-    showUnpairDialog: MutableState<Boolean>,
-    onUnpair: () -> Unit
+    unlockTitle: String
 ) {
     val mode = requestedMode.value
     if (showModeDialog.value && mode != null) {
@@ -327,19 +329,6 @@ private fun HomeDialogs(
                 }
             },
             onDismiss = { showModeDialog.value = false }
-        )
-    }
-
-    if (showUnpairDialog.value) {
-        ConfirmDialog(
-            title = R.string.unpair_dialog_title,
-            message = R.string.unpair_dialog_message,
-            confirm = R.string.unpair_confirm,
-            onConfirm = {
-                showUnpairDialog.value = false
-                onUnpair()
-            },
-            onDismiss = { showUnpairDialog.value = false }
         )
     }
 }

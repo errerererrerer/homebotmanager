@@ -1,6 +1,7 @@
 """Collect safe model-service, bot-mode and dispatcher status values."""
 
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -87,7 +88,9 @@ def group_running(runner: CommandRunner, timeout: float = 5.0) -> bool | None:
     return None
 
 
-def create_router(settings: Settings, registry: BotRegistry, runner: CommandRunner) -> APIRouter:
+def create_router(
+    settings: Settings, registry: BotRegistry, runner: CommandRunner, clock: Callable[[], float] | None = None
+) -> APIRouter:
     """Create the signed-by-middleware status router with injected dependencies."""
     router = APIRouter()
     model_configs = settings.models
@@ -97,11 +100,17 @@ def create_router(settings: Settings, registry: BotRegistry, runner: CommandRunn
     def get_status() -> dict[str, object]:
         """Return the complete safe server status or a generic I/O error."""
         try:
+            request_time = int(time.time() if clock is None else clock())
             services = service_states(runner, models=model_configs)
             bots = registry.statuses()
             group_state = group_running(runner) if settings.approvals else None
-            plan_progress = PlanProgressReader(settings.bots_dir).read(group_state) if settings.approvals else None
+            plan_progress = (
+                PlanProgressReader(settings.bots_dir).read(group_state, request_time=request_time)
+                if settings.approvals
+                else None
+            )
             return {
+                "request_time": request_time,
                 "mode": current_mode(services, bots, models=model_configs),
                 "services": services,
                 "models": [

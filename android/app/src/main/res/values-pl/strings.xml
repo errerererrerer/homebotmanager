@@ -6,6 +6,11 @@
     <string name="not_paired">Ten telefon nie jest jeszcze sparowany</string>
     <string name="cancel">Anuluj</string>
     <string name="status_title">Stan botów</string>
+    <string name="settings_open">Otwórz ustawienia</string>
+    <string name="settings_back">Wróć do poprzedniej zakładki</string>
+    <string name="settings_title">Ustawienia</string>
+    <string name="settings_version">Wersja: %1$s</string>
+    <string name="settings_version_unknown">nieznana</string>
     <string name="model_mixed">Żaden model nie jest w pełni gotowy</string>
     <string name="model_active">działa</string>
     <string name="model_inactive">wyłączony</string>
@@ -25,6 +30,9 @@
     <string name="plan_now_idle">Boty czekają na zadanie</string>
     <string name="plan_groups_done">%1$d z %2$d grup gotowe</string>
     <string name="plan_step_minutes">%1$s, %2$d min</string>
+    <string name="plan_started">Rozpoczęto: %1$s</string>
+    <string name="plan_duration_minutes">%1$d min</string>
+    <string name="plan_duration_hours_minutes">%1$d godz. %2$d min</string>
     <string name="plan_round">runda %1$d</string>
     <string name="plan_waiting_approval">czeka na zgodę</string>
     <string name="plan_waiting_queue">czeka w kolejce</string>
@@ -138,6 +146,9 @@
     <string name="usage_title">Zużycie</string>
     <string name="usage_no_data">Brak danych</string>
     <string name="usage_no_data_named">%1$s: brak danych</string>
+    <string name="usage_uptime_days">Czas pracy PC: %1$d dni, %2$d godz., %3$d min</string>
+    <string name="usage_uptime_hours">Czas pracy PC: %1$d godz., %2$d min</string>
+    <string name="usage_uptime_minutes">Czas pracy PC: %1$d min</string>
     <string name="usage_cpu_power_label">Moc procesora</string>
     <string name="usage_ram_label">RAM</string>
     <string name="usage_ram_usage_label">Obciążenie RAM</string>

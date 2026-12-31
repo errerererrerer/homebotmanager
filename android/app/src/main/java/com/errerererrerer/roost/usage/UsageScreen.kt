@@ -27,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.errerererrerer.roost.R
+import com.errerererrerer.roost.durationParts
 import com.errerererrerer.roost.status.StatusError
 import java.time.ZoneId
 import java.util.Locale
@@ -47,15 +48,12 @@ fun UsageScreen(
         modifier = modifier.fillMaxSize().verticalScroll(scrollState).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            text = stringResource(R.string.usage_title),
-            style = MaterialTheme.typography.headlineSmall
-        )
         if (state.loading && state.usage == null) {
             CircularProgressIndicator()
         }
         val usage = state.usage
         if (usage != null) {
+            UptimeRow(usage.uptimeSeconds)
             CpuSection(usage.cpu, usage.cpuTemperatureC, locale)
             RamSection(usage.memory, locale)
             GpuCards(usage.gpuCards(), locale)
@@ -89,6 +87,31 @@ fun UsageScreen(
             Text(text = stringResource(R.string.refresh))
         }
     }
+}
+
+@Composable
+private fun UptimeRow(uptimeSeconds: Long?) {
+    if (uptimeSeconds == null) return
+    val parts = durationParts(uptimeSeconds, includeDays = true)
+    val text = when {
+        parts.days > 0L -> stringResource(
+            R.string.usage_uptime_days,
+            parts.days,
+            parts.hours,
+            parts.minutes
+        )
+        parts.hours > 0L -> stringResource(
+            R.string.usage_uptime_hours,
+            parts.hours,
+            parts.minutes
+        )
+        else -> stringResource(R.string.usage_uptime_minutes, parts.minutes)
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.primary
+    )
 }
 
 @Composable

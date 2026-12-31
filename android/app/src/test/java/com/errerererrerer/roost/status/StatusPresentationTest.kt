@@ -1,6 +1,9 @@
 package com.errerererrerer.roost.status
 
 import com.errerererrerer.roost.R
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -14,11 +17,18 @@ class StatusPresentationTest {
         planProgress = progress
     )
 
-    private fun order(state: String? = "running", groups: List<PlanGroup> = emptyList()) = PlanOrder(
+    private fun order(
+        state: String? = "running",
+        groups: List<PlanGroup> = emptyList(),
+        name: String? = null,
+        started: Long? = null
+    ) = PlanOrder(
         id = "20261231-040000",
         plan = "plan-x.md",
         state = state,
-        groups = groups
+        groups = groups,
+        name = name,
+        started = started
     )
 
     private fun group(
@@ -26,14 +36,20 @@ class StatusPresentationTest {
         state: String? = null,
         step: String? = null,
         round: Int? = null,
-        elapsed: Long? = null
+        elapsed: Long? = null,
+        started: Long? = null,
+        ended: Long? = null,
+        duration: Long? = null
     ) = PlanGroup(
         id = id,
         title = "Title $id",
         state = state,
         step = step,
         round = round,
-        elapsedSeconds = elapsed
+        elapsedSeconds = elapsed,
+        started = started,
+        ended = ended,
+        durationSeconds = duration
     )
 
     @Test
@@ -130,5 +146,108 @@ class StatusPresentationTest {
         assertEquals(R.string.plan_result_stopped, orderResultText("stopped"))
         assertEquals(null, orderResultText("unknown"))
         assertEquals(null, orderResultText(null))
+    }
+
+    @Test
+    fun displayNamesUseNonEmptyPlanNameAndLegacyFallback() {
+        val namedOrder = order(name = "Quarterly report")
+        val legacyOrder = order()
+        val emptyNameOrder = order(name = "")
+        val namedGroup = group("35b")
+        val namedWaiting = WaitingOrder(
+            id = "20261231-050000",
+            plan = "plan-y.md",
+            reason = "queue",
+            name = "Waiting report"
+        )
+        val legacyWaiting = namedWaiting.copy(name = null)
+
+        assertEquals("Quarterly report", planDisplayName(namedOrder))
+        assertEquals("plan-x.md", planDisplayName(legacyOrder))
+        assertEquals("plan-x.md", planDisplayName(emptyNameOrder))
+        assertEquals("Waiting report", waitingDisplayName(namedWaiting))
+        assertEquals("plan-y.md", waitingDisplayName(legacyWaiting))
+        assertEquals("Title 35b", planNowGroupLabel(namedGroup, namedOrder))
+        assertEquals("35b", planNowGroupLabel(namedGroup, legacyOrder))
+    }
+
+    @Test
+    fun dateMarkersOnlyAppearAtLocalDateChanges() {
+        val currentOrder = order(
+            groups = listOf(
+                group("first", state = "done", started = Instant.parse("2023-12-31T21:00:00Z").epochSecond),
+                group("waiting", state = "waiting", started = Instant.parse("2024-01-01T00:00:00Z").epochSecond),
+                group("second", state = "running", started = Instant.parse("2024-01-01T01:00:00Z").epochSecond),
+                group("third", state = "done", started = Instant.parse("2024-01-01T02:00:00Z").epochSecond),
+                group("fourth", state = "stopped", started = Instant.parse("2024-01-02T03:00:00Z").epochSecond),
+                group("missing", state = "running")
+            ),
+            started = Instant.parse("2023-12-31T20:00:00Z").epochSecond
+        )
+
+        assertEquals(
+            listOf(
+                PlanDateMarker(2, "Jan 1, 2024"),
+                PlanDateMarker(4, "Jan 2, 2024")
+            ),
+            planDateMarkers(currentOrder, Locale.US, ZoneId.of("UTC"))
+        )
+        assertEquals(
+            emptyList<PlanDateMarker>(),
+            planDateMarkers(order(groups = listOf(group("old"))), Locale.US, ZoneId.of("UTC"))
+        )
+    }
+
+    @Test
+    fun dateMarkersUseOrderDateAndRequestedZone() {
+        val currentOrder = order(
+            groups = listOf(group("first", state = "done", started = 1704065400L)),
+            started = Instant.parse("2023-12-30T20:00:00Z").epochSecond
+        )
+
+        assertEquals(
+            listOf(PlanDateMarker(0, "Dec 31, 2023")),
+            planDateMarkers(currentOrder, Locale.US, ZoneId.of("UTC"))
+        )
+        assertEquals(
+            listOf(PlanDateMarker(0, "Jan 1, 2024")),
+            planDateMarkers(currentOrder, Locale.US, ZoneId.of("Europe/Warsaw"))
+        )
+    }
+
+    @Test
+    fun runningDurationUsesNewAndLegacySourcesAndResponseIncrement() {
+        val withDuration = group("run", state = "running", started = 100, duration = 120)
+        val withElapsed = withDuration.copy(durationSeconds = null, elapsedSeconds = 120)
+        val withRequestTime = withDuration.copy(durationSeconds = null, elapsedSeconds = null)
+
+        assertEquals(125L, groupDurationSeconds(withDuration, requestTime = 1000, elapsedSinceResponseSeconds = 5))
+        assertEquals(125L, groupDurationSeconds(withElapsed, requestTime = 1000, elapsedSinceResponseSeconds = 5))
+        assertEquals(35L, groupDurationSeconds(withRequestTime, requestTime = 130, elapsedSinceResponseSeconds = 5))
+        assertEquals(120L, groupDurationSeconds(withDuration, requestTime = null, elapsedSinceResponseSeconds = -5))
+        assertEquals(0L, groupDurationSeconds(withDuration.copy(durationSeconds = -10), requestTime = null))
+    }
+
+    @Test
+    fun finishedDurationsAreFixedAndUseDurationOrEndTimes() {
+        for (state in listOf("done", "rejected", "stopped")) {
+            val fromEnd = group("finished", state = state, started = 100, ended = 700)
+            val fromDuration = fromEnd.copy(durationSeconds = 450, ended = null)
+
+            assertEquals(600L, groupDurationSeconds(fromEnd, requestTime = 1000, elapsedSinceResponseSeconds = 50))
+            assertEquals(450L, groupDurationSeconds(fromDuration, requestTime = 1000, elapsedSinceResponseSeconds = 50))
+        }
+    }
+
+    @Test
+    fun stoppedAndWaitingGroupsDoNotInventGrowingDurations() {
+        val stoppedWithoutEnd = group("stopped", state = "stopped", started = 100)
+        val stoppedWithDuration = stoppedWithoutEnd.copy(durationSeconds = 250)
+        val waiting = group("waiting", state = "waiting", started = 100, duration = 250)
+
+        assertEquals(null, groupDurationSeconds(stoppedWithoutEnd, requestTime = 1000, elapsedSinceResponseSeconds = 50))
+        assertEquals(250L, groupDurationSeconds(stoppedWithDuration, requestTime = 1000, elapsedSinceResponseSeconds = 50))
+        assertEquals(null, groupDurationSeconds(waiting, requestTime = 1000, elapsedSinceResponseSeconds = 50))
+        assertEquals(null, groupDurationSeconds(group("old", state = "running"), requestTime = 1000))
     }
 }
