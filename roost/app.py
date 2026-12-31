@@ -165,6 +165,8 @@ def create_app(settings: Settings) -> FastAPI:
                 bots_dir=settings.bots_dir,
                 state_dir=settings.state_dir,
                 approvals=settings.approvals,
+                bots=bot_names,
+                style=NoteStyle(settings.note_prefix, settings.note_aside),
             )
         )
     )

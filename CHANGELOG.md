@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.16.0] - 2026-12-31
+
+Phone notifications for every bot message.
+
+### Added
+
+- Every new bot message in the chat now gives a phone notification, also from Telegram and from scripts on the PC. Each bot has one notification, and later messages update it without a sound
+- A button in Settings that opens the phone settings of the permanent connection notification, so that it can be hidden
+
+### Changed
+
+- The permanent notification shows the real state: connecting, connected or no connection. It can be swiped away
+- A tap on a notification opens the chat of that bot at once, without showing another chat first
+- The notification category "Bot replies" is now called "Bot messages"
+
 ## [0.15.0] - 2026-12-31
 
 A Settings screen, a readable plan and PC uptime.

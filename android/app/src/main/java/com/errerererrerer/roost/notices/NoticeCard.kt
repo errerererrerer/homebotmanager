@@ -92,6 +92,25 @@ fun NoticeCard(store: NoticeStore, modifier: Modifier = Modifier) {
                 }
             )
         }
+        Text(
+            text = stringResource(R.string.notice_permanent_info),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            Button(
+                onClick = {
+                    val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        putExtra(Settings.EXTRA_CHANNEL_ID, Notifier.CHANNEL_WATCH)
+                    }
+                    context.startActivity(intent)
+                },
+                modifier = Modifier.padding(top = 8.dp)
+            ) {
+                Text(text = stringResource(R.string.notice_hide_permanent))
+            }
+        }
         if (denied.value) {
             Text(
                 text = stringResource(R.string.notice_denied),

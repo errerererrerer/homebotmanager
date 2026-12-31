@@ -3,21 +3,46 @@ package com.errerererrerer.roost.notices
 import com.errerererrerer.roost.http.ApiResult
 import kotlinx.coroutines.delay
 
+enum class NoticeConnectionState {
+    CONNECTING,
+    CONNECTED,
+    DISCONNECTED
+}
+
 class NoticeWatcher(
     private val store: NoticeStore,
     private val post: suspend (String) -> ApiResult,
-    private val show: suspend (List<Notice>) -> Unit
+    private val show: suspend (List<Notice>) -> Unit,
+    private val connection: suspend (NoticeConnectionState) -> Unit = {}
 ) {
     suspend fun run() {
         var failures = 0
+        var connectionFailures = 0
+        var connectionState = NoticeConnectionState.CONNECTING
+        suspend fun updateConnection(next: NoticeConnectionState) {
+            if (connectionState == next) return
+            connectionState = next
+            connection(connectionState)
+        }
+        suspend fun recordFailure(immediate: Boolean = false) {
+            connectionFailures += 1
+            if (immediate || connectionFailures >= 3) {
+                updateConnection(NoticeConnectionState.DISCONNECTED)
+            }
+        }
+        connection(connectionState)
         while (true) {
-            val result = post(noticeRequest(store.loadSeen(), 110))
+            val waitSeconds = if (connectionState == NoticeConnectionState.CONNECTED) 110 else 0
+            val result = post(noticeRequest(store.loadSeen(), waitSeconds))
             when (result) {
                 is ApiResult.Success -> {
                     val page = parseNoticePage(result.body)
                     if (page == null) {
+                        recordFailure()
                         failures = retry(failures)
                     } else {
+                        connectionFailures = 0
+                        updateConnection(NoticeConnectionState.CONNECTED)
                         if (page.notices.isNotEmpty()) {
                             show(page.notices)
                         }
@@ -26,14 +51,19 @@ class NoticeWatcher(
                         delay(1_000)
                     }
                 }
-                ApiResult.Offline -> failures = retry(failures)
+                ApiResult.Offline -> {
+                    recordFailure()
+                    failures = retry(failures)
+                }
                 is ApiResult.Refused -> {
                     if (result.status == 401 || result.status == 404) {
+                        recordFailure(immediate = true)
                         delay(600_000)
                     } else {
                         if (result.status == 422) {
                             store.saveSeen(null)
                         }
+                        recordFailure()
                         failures = retry(failures)
                     }
                 }

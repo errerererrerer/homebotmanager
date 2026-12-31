@@ -195,12 +195,14 @@ Use Unpair phone in Settings or run `.venv/bin/python -m roost revoke <id> --con
 | `GET` | `/v1/messages/{bot}` | Read Telegram messages with optional `after` and `limit` pagination. |
 | `GET` | `/v1/approvals` | List orders waiting for approval. |
 | `POST` | `/v1/approvals/{id}` | Save an `approve` or `reject` decision; the server does not run the order. |
-| `POST` | `/v1/notices` | Wait for phone chat and order notices with a resumable cursor. |
+| `POST` | `/v1/notices` | Wait for phone chat, order and bot message notices with a resumable cursor. |
 | `POST` | `/v1/files/{file_id}` | Upload one raw file chunk at the required offset query parameter. |
+
+`GET /v1/messages/{bot}` keeps its existing contract: `last_id` advances through raw rows even when a page contains only hidden entries. Without `after`, or when `after` is beyond the database sequence, it returns the latest messages rather than only new ones.
 
 Files are at most 20 MiB, are sent in chunks, and unused files disappear after 24 hours.
 `POST /v1/chat/{bot}` accepts `files`, a list of up to 5 objects with `id`, `name` and `size`. The server moves each file to `<bots_dir>/<bot>/cache/roost/` and appends its path to the message. The file disappears after 30 days. The server and bots must run as the same user ID so the bot can read it. `/v1/status` returns `photos`.
-`/v1/notices` accepts `seen` (`null` or an object with bounded `chats` and `orders` maps) and `wait` (0-110 seconds, default 0). It returns the next `seen` cursor and notices of five kinds: `reply`, `reply_failed`, `order_waiting`, `order_finished`, and `order_lost`.
+`/v1/notices` accepts `seen` (`null` or an object with bounded `chats`, `orders` and `messages` maps) and `wait` (0-110 seconds, default 0). It returns the next `seen` cursor and notices of six kinds: `reply`, `reply_failed`, `message`, `order_waiting`, `order_finished`, and `order_lost`. The `messages` map stores one cursor per configured bot. The first read (`seen: null` or a missing `messages` map) initializes current positions without replaying history. If one bot database is unavailable, its cursor stays unchanged while other bots and orders continue; when the database returns, reading resumes from that cursor.
 
 The all-time token totals (`tokens.all_time`, with `tokens.all_time_since`) come from `<state_dir>/token-history.db` and do not decrease after conversations are deleted.
 

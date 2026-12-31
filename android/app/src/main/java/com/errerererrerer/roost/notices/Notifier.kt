@@ -23,7 +23,7 @@ class Notifier(
     companion object {
         const val EXTRA_TARGET: String = "com.errerererrerer.roost.notices.EXTRA_TARGET"
         const val WATCHING_NOTIFICATION_ID: Int = 1
-        private const val CHANNEL_WATCH = "watch"
+        const val CHANNEL_WATCH = "watch"
         private const val CHANNEL_REPLIES = "replies"
         private const val CHANNEL_ORDERS = "orders"
         private const val REPLY_NOTIFICATION_ID = 2
@@ -70,7 +70,7 @@ class Notifier(
         return existing
     }
 
-    fun watching(): Notification {
+    fun watching(state: NoticeConnectionState): Notification {
         val localizedContext = languageManager.localizedContext(context)
         val intent = Intent(localizedContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -81,12 +81,19 @@ class Notifier(
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val textResource = when (state) {
+            NoticeConnectionState.CONNECTING -> R.string.notice_connecting
+            NoticeConnectionState.CONNECTED -> R.string.notice_connected
+            NoticeConnectionState.DISCONNECTED -> R.string.notice_disconnected
+        }
         return NotificationCompat.Builder(localizedContext, CHANNEL_WATCH)
             .setSmallIcon(R.drawable.ic_tab_chat)
             .setContentTitle(localizedContext.getString(R.string.notice_channel_watch))
-            .setContentText(localizedContext.getString(R.string.notice_watching))
+            .setContentText(localizedContext.getString(textResource))
             .setContentIntent(pendingIntent)
-            .setOngoing(true)
+            .setOngoing(false)
+            .setSilent(true)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setOnlyAlertOnce(true)
             .build()
     }
@@ -111,13 +118,13 @@ class Notifier(
         ) return
         val target = notice.target() ?: return
         val isOrder = when (notice.kind) {
-            NoticeKind.REPLY, NoticeKind.REPLY_FAILED -> false
+            NoticeKind.REPLY, NoticeKind.REPLY_FAILED, NoticeKind.MESSAGE -> false
             NoticeKind.ORDER_WAITING,
             NoticeKind.ORDER_FINISHED,
             NoticeKind.ORDER_LOST -> true
         }
         val title = when (notice.kind) {
-            NoticeKind.REPLY -> botLabel
+            NoticeKind.REPLY, NoticeKind.MESSAGE -> botLabel
             NoticeKind.REPLY_FAILED -> localizedContext.getString(R.string.notice_reply_failed, botLabel)
             NoticeKind.ORDER_WAITING -> localizedContext.getString(R.string.notice_order_waiting)
             NoticeKind.ORDER_FINISHED -> localizedContext.getString(R.string.notice_order_finished)
@@ -136,7 +143,7 @@ class Notifier(
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notification = NotificationCompat.Builder(
+        val notificationBuilder = NotificationCompat.Builder(
             localizedContext,
             if (isOrder) CHANNEL_ORDERS else CHANNEL_REPLIES
         )
@@ -146,7 +153,10 @@ class Notifier(
             .setStyle(NotificationCompat.BigTextStyle().bigText(content))
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
-            .build()
+        if (notice.kind == NoticeKind.MESSAGE) {
+            notificationBuilder.setOnlyAlertOnce(true)
+        }
+        val notification = notificationBuilder.build()
         val notificationId = if (isOrder) ORDER_NOTIFICATION_ID else REPLY_NOTIFICATION_ID
         val tag = if (isOrder) notice.id else notice.bot
         NotificationManagerCompat.from(localizedContext).notify(tag, notificationId, notification)

@@ -5,8 +5,8 @@ import json
 import os
 import re
 import time
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Collection
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Literal
@@ -17,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .approvals import _check_json_nesting, _read_file
 from .chat import ChatService, FinishedChat
+from .messages import NoteStyle, read_notice_messages
 from .security import DEVICE_HEADER
 from .store import load_phone
 
@@ -29,6 +30,7 @@ class Seen:
 
     chats: dict[str, str]
     orders: dict[str, str]
+    messages: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,7 @@ class Notice:
 
 
 ChatKey = Annotated[str, Field(max_length=64)]
+MessageId = Annotated[StrictInt, Field(ge=0, le=9223372036854775807)]
 JobId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 OrderKey = Annotated[str, Field(pattern=r"^[0-9]{8}-[0-9]{6}$")]
 OrderState = Literal["waiting", "finished", "lost", "other"]
@@ -54,6 +57,7 @@ class SeenPayload(BaseModel):
 
     chats: dict[ChatKey, JobId] = Field(max_length=50)
     orders: dict[OrderKey, OrderState] = Field(max_length=50)
+    messages: dict[ChatKey, MessageId] = Field(default_factory=dict, max_length=50)
 
 
 class NoticeRequest(BaseModel):
@@ -66,15 +70,23 @@ class NoticeRequest(BaseModel):
 
 
 @dataclass(frozen=True)
-class NoticeDependencies:
-    """Inject chat, storage, approval and deterministic timing dependencies."""
+class _NoticeDependenciesBase:
+    """Store the original chat, storage and approval dependencies."""
 
     service: ChatService
     bots_dir: Path
     state_dir: Path
     approvals: bool
+
+
+@dataclass(frozen=True)
+class NoticeDependencies(_NoticeDependenciesBase):
+    """Inject chat, storage, approval, message and deterministic timing dependencies."""
+
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     clock: Callable[[], float] = time.monotonic
+    bots: Collection[str] = field(kw_only=True)
+    style: NoteStyle = field(kw_only=True)
 
 
 def _state_from_status(status: str) -> str:
@@ -149,6 +161,40 @@ def _chat_notices(previous: dict[str, str], chats: dict[str, list[FinishedChat]]
     return notices
 
 
+def read_message_notices(
+    bots_dir: Path, bots: Collection[str], style: NoteStyle, previous: dict[str, int]
+) -> tuple[dict[str, int], list[Notice]]:
+    """Read bounded message cursors and at most one new notice per bot."""
+    updated: dict[str, int] = {}
+    notices: list[Notice] = []
+    for bot in sorted(bots):
+        if bot not in previous:
+            page = read_notice_messages(bots_dir, bot, after=None, limit=50, style=style)
+            if page is not None:
+                updated[bot] = page.cursor
+        else:
+            cursor = previous[bot]
+            updated[bot] = cursor
+            latest: Notice | None = None
+            while True:
+                page = read_notice_messages(bots_dir, bot, after=cursor, limit=50, style=style)
+                if page is None:
+                    break
+                if page.reset:
+                    updated[bot] = page.cursor
+                    break
+                cursor = page.cursor
+                for message in page.messages:
+                    if message.author in {"bot", "script"}:
+                        latest = Notice("message", str(message.message_id), bot, message.text[:300])
+                if not page.more:
+                    updated[bot] = cursor
+                    if latest is not None:
+                        notices.append(latest)
+                    break
+    return updated, notices
+
+
 def _order_notices(
     previous: dict[str, str], orders: dict[str, str], describe: Callable[[str, str], str]
 ) -> list[Notice]:
@@ -180,7 +226,7 @@ def collect_notices(
     notices = _chat_notices(seen.chats, chats) + _order_notices(seen.orders, orders, describe)
     updated_orders = dict(seen.orders)
     updated_orders.update(orders)
-    return Seen(_update_chats(seen.chats, chats), _limit_orders(updated_orders)), notices
+    return Seen(_update_chats(seen.chats, chats), _limit_orders(updated_orders), dict(seen.messages)), notices
 
 
 def _waiting_description(queue: Path, order_id: str) -> str:
@@ -230,13 +276,18 @@ def _snapshot(dependencies: NoticeDependencies, device_id: str, seen: Seen | Non
     chats = dependencies.service.finished(device_id)
     orders = read_order_states(dependencies.bots_dir) if dependencies.approvals else {}
     describe = partial(describe_order, dependencies.bots_dir)
-    return collect_notices(seen, chats, orders, describe)
+    previous_messages = seen.messages if seen is not None else {}
+    message_cursors, message_notices = read_message_notices(
+        dependencies.bots_dir, dependencies.bots, dependencies.style, previous_messages
+    )
+    updated, notices = collect_notices(seen, chats, orders, describe)
+    return Seen(updated.chats, updated.orders, message_cursors), notices + message_notices
 
 
 def _response(seen: Seen, notices: list[Notice]) -> dict[str, object]:
     """Serialize a cursor and its notices using only public wire fields."""
     return {
-        "seen": {"chats": seen.chats, "orders": seen.orders},
+        "seen": {"chats": seen.chats, "orders": seen.orders, "messages": seen.messages},
         "notices": [
             {"kind": notice.kind, "id": notice.id, "bot": notice.bot, "text": notice.text} for notice in notices
         ],
@@ -256,6 +307,7 @@ def create_router(dependencies: NoticeDependencies) -> APIRouter:
             seen = Seen(
                 chats=dict(payload.seen.chats),
                 orders=dict(payload.seen.orders) if dependencies.approvals else {},
+                messages=dict(payload.seen.messages),
             )
         if seen is None:
             updated, notices = await run_in_threadpool(_snapshot, dependencies, device_id, seen)
@@ -266,6 +318,7 @@ def create_router(dependencies: NoticeDependencies) -> APIRouter:
             updated, notices = await run_in_threadpool(_snapshot, dependencies, device_id, seen)
             if notices:
                 break
+            seen = Seen(seen.chats, seen.orders, updated.messages)
             now = dependencies.clock()
             if now >= deadline:
                 break

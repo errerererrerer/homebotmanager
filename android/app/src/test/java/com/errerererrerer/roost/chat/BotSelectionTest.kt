@@ -29,4 +29,41 @@ class BotSelectionTest {
     fun returnsNullForEmptyList() {
         assertEquals(null, selectBot(emptyList(), "bot-one"))
     }
+
+    @Test
+    fun prioritizesRequestedBotOverSelectedBot() {
+        assertEquals("bot-two", selectBot(bots, "bot-one", "bot-two"))
+    }
+
+    @Test
+    fun prioritizesRequestedBotWithoutSelectedBot() {
+        assertEquals("bot-two", selectBot(bots, null, "bot-two"))
+    }
+
+    @Test
+    fun ignoresMissingRequestedBotWhenSelectedBotIsAvailable() {
+        assertEquals("bot-two", selectBot(bots, "bot-two", "missing"))
+    }
+
+    @Test
+    fun fallsBackToFirstBotWhenRequestedAndSelectedBotsAreMissing() {
+        assertEquals("bot-one", selectBot(bots, "missing", "missing"))
+    }
+
+    @Test
+    fun returnsNullForEmptyListWithRequestedBot() {
+        assertEquals(null, selectBot(emptyList(), "bot-one", "bot-two"))
+    }
+
+    @Test
+    fun keepsSelectedBotAfterRequestedBotIsHandled() {
+        assertEquals("bot-one", selectBot(bots, "bot-one", null))
+    }
+
+    @Test
+    fun usesExistingSelectionRulesWhenRequestedBotIsNull() {
+        assertEquals("bot-two", selectBot(bots, "bot-two", null))
+        assertEquals("bot-one", selectBot(bots, "missing", null))
+        assertEquals("bot-one", selectBot(bots, null, null))
+    }
 }

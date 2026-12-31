@@ -45,6 +45,16 @@ class MessagePage:
     more: bool
 
 
+@dataclass(frozen=True)
+class NoticeMessagePage:
+    """A page of public messages and its notification cursor state."""
+
+    messages: list[BotMessage]
+    cursor: int
+    more: bool
+    reset: bool
+
+
 _Row = tuple[int, str, str, float, str | None]
 _SELECT = """
     SELECT m.id, m.role, m.content, m.timestamp, m.platform_message_id
@@ -121,19 +131,52 @@ def _public_message(row: _Row, style: NoteStyle) -> BotMessage | None:
     return BotMessage(message_id, author, text, float(timestamp))
 
 
+def _open_database(database: Path) -> sqlite3.Connection:
+    """Open one bot database for read-only queries."""
+    uri = f"{database.resolve().as_uri()}?mode=ro"
+    return sqlite3.connect(uri, uri=True, timeout=2.0)
+
+
+def _validate_message_schema(connection: sqlite3.Connection) -> None:
+    """Validate the message query without fetching any history."""
+    connection.execute(f"{_SELECT} LIMIT 0").fetchall()
+
+
 def read_messages(bots_dir: Path, bot: str, after: int | None, limit: int, style: NoteStyle) -> MessagePage | None:
     """Read one read-only page of Telegram messages, or None on SQLite errors."""
     _validate_bot(bot)
     database = bots_dir / bot / "state.db"
-    uri = f"{database.resolve().as_uri()}?mode=ro"
     try:
-        with closing(sqlite3.connect(uri, uri=True, timeout=2.0)) as connection:
+        with closing(_open_database(database)) as connection:
             rows, working_after, more = _fetch_rows(connection, after, limit)
-    except sqlite3.Error:
+    except (OSError, sqlite3.Error):
         return None
     last_id = rows[-1][0] if rows else (working_after if working_after is not None else 0)
     messages = [message for row in rows if (message := _public_message(row, style)) is not None]
     return MessagePage(messages=messages, last_id=last_id, more=more)
+
+
+def read_notice_messages(
+    bots_dir: Path, bot: str, after: int | None, limit: int, style: NoteStyle
+) -> NoticeMessagePage | None:
+    """Read one message page for a notification cursor."""
+    _validate_bot(bot)
+    database = bots_dir / bot / "state.db"
+    try:
+        with closing(_open_database(database)) as connection:
+            _validate_message_schema(connection)
+            sequence = _sequence(connection)
+            if after is None:
+                return NoticeMessagePage(messages=[], cursor=sequence, more=False, reset=False)
+            if after > sequence:
+                return NoticeMessagePage(messages=[], cursor=sequence, more=False, reset=True)
+            rows, _, more = _fetch_rows(connection, after, limit)
+            last_row = rows[-1][0] if rows else after
+            cursor = max(last_row, sequence) if not more else last_row
+            messages = [message for row in rows if (message := _public_message(row, style)) is not None]
+            return NoticeMessagePage(messages=messages, cursor=cursor, more=more, reset=False)
+    except (OSError, sqlite3.Error):
+        return None
 
 
 def create_router(

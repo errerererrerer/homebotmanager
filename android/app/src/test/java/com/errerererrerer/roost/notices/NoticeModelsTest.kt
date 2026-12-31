@@ -33,6 +33,22 @@ class NoticeModelsTest {
     }
 
     @Test
+    fun parsesMessageKindAndChatTarget() {
+        val body = "{\"seen\":{\"chats\":{},\"orders\":{},\"messages\":{\"bot-one\":7}},\"notices\":[" +
+            "{\"kind\":\"message\",\"id\":\"8\",\"bot\":\"bot-one\",\"text\":\"new\"}]}"
+
+        val page = parseNoticePage(body)
+        val message = page?.notices?.single()
+
+        assertEquals(NoticeKind.MESSAGE, message?.kind)
+        assertEquals(NoticeTarget.Chat("bot-one"), message?.target())
+        assertEquals(
+            "{\"chats\":{},\"orders\":{},\"messages\":{\"bot-one\":7}}",
+            page?.seen?.toString()
+        )
+    }
+
+    @Test
     fun rejectsBadPageAndMissingSeen() {
         assertEquals(null, parseNoticePage("not JSON"))
         assertEquals(null, parseNoticePage("{\"notices\":[]}"))
@@ -52,6 +68,16 @@ class NoticeModelsTest {
         )
         assertEquals("{\"seen\":null,\"wait\":110}", noticeRequest("{broken", 110))
         assertEquals("{\"seen\":null,\"wait\":110}", noticeRequest("[]", 110))
+    }
+
+    @Test
+    fun requestPreservesMessageCursor() {
+        val seen = "{\"chats\":{},\"orders\":{},\"messages\":{\"bot-one\":7}}"
+
+        assertEquals(
+            "{\"seen\":$seen,\"wait\":110}",
+            noticeRequest(seen, 110)
+        )
     }
 
     @Test

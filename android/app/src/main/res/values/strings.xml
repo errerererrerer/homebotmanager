@@ -196,9 +196,13 @@
     <string name="usage_speed_idle">Now: 0 tokens/s, the model is idle</string>
     <string name="usage_speed_input">Prompt was read at %1$s tokens/s</string>
     <string name="notice_channel_watch">Connection to the PC</string>
-    <string name="notice_channel_replies">Bot replies</string>
+    <string name="notice_channel_replies">Bot messages</string>
     <string name="notice_channel_orders">Orders</string>
-    <string name="notice_watching">Waiting for news from the PC</string>
+    <string name="notice_connecting">Connecting to the PC</string>
+    <string name="notice_connected">Connected to the PC</string>
+    <string name="notice_disconnected">No connection to the PC</string>
+    <string name="notice_permanent_info">The connection notification can be hidden. Bot messages and orders will still arrive.</string>
+    <string name="notice_hide_permanent">Hide the permanent notification</string>
     <string name="notice_reply_failed">%1$s could not answer</string>
     <string name="notice_order_waiting">Order waiting for approval</string>
     <string name="notice_order_finished">Order finished</string>

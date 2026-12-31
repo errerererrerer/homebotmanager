@@ -8,6 +8,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.errerererrerer.roost.AppContainer
@@ -36,9 +37,15 @@ class NoticeService : Service() {
     private var pairingJob: Job? = null
     private var watcherJob: Job? = null
     private var watcherDeviceId: String? = null
+    private var connectionState = NoticeConnectionState.CONNECTING
 
     companion object {
+        private var foregroundLanguage: String? = null
+
         fun start(context: Context) {
+            val application = context.applicationContext as RoostApplication
+            val language = application.container.languageManager.current.value.code
+            if (foregroundLanguage == language) return
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, NoticeService::class.java)
@@ -46,6 +53,7 @@ class NoticeService : Service() {
         }
 
         fun stop(context: Context) {
+            foregroundLanguage = null
             context.stopService(Intent(context, NoticeService::class.java))
         }
     }
@@ -63,10 +71,12 @@ class NoticeService : Service() {
             ServiceCompat.startForeground(
                 this,
                 Notifier.WATCHING_NOTIFICATION_ID,
-                notifier.watching(),
+                notifier.watching(connectionState),
                 foregroundType
             )
+            foregroundLanguage = container.languageManager.current.value.code
         } catch (_: IllegalStateException) {
+            foregroundLanguage = null
             stopSelf()
             return START_STICKY
         }
@@ -80,9 +90,13 @@ class NoticeService : Service() {
                             watcherJob = null
                             watcherDeviceId = null
                         }
-                        PairingStatus.NotPaired -> stopSelf()
+                        PairingStatus.NotPaired -> {
+                            foregroundLanguage = null
+                            stopSelf()
+                        }
                         is PairingStatus.Active -> {
                             if (!container.noticeStore.enabled()) {
+                                foregroundLanguage = null
                                 stopSelf()
                             } else {
                                 startWatcher(status.pairing)
@@ -108,7 +122,22 @@ class NoticeService : Service() {
                 wakeLock.acquire(10_000L)
                 result
             },
-            show = { notices -> showNotices(notices) }
+            show = { notices -> showNotices(notices) },
+            connection = { state ->
+                if (state != connectionState) {
+                    connectionState = state
+                    if (notifier.canNotify()) {
+                        try {
+                            NotificationManagerCompat.from(this@NoticeService).notify(
+                                Notifier.WATCHING_NOTIFICATION_ID,
+                                notifier.watching(state)
+                            )
+                        } catch (_: SecurityException) {
+                            // Permission can be revoked after the canNotify check.
+                        }
+                    }
+                }
+            }
         )
         watcherJob = scope.launch { watcher.run() }
     }
@@ -124,6 +153,7 @@ class NoticeService : Service() {
     }
 
     override fun onDestroy() {
+        foregroundLanguage = null
         pairingJob?.cancel()
         watcherJob?.cancel()
         scope.cancel()

@@ -207,7 +207,7 @@ def test_notices_require_signature_and_accept_signed_device_request(settings: Se
     private_key = ec.generate_private_key(ec.SECP256R1())
     public_key = _encoded_public_key(private_key)
     save_phone(settings.state_dir, Phone("phone", public_key, public_key, "Test phone"))
-    body = json.dumps({"seen": None}).encode("utf-8")
+    body = json.dumps({"seen": {"chats": {}, "orders": {}}}).encode("utf-8")
 
     with TestClient(create_app(settings)) as client:
         unsigned = client.post("/v1/notices", content=body, headers={"Content-Type": "application/json"})
@@ -220,4 +220,4 @@ def test_notices_require_signature_and_accept_signed_device_request(settings: Se
     assert unsigned.status_code == 401
     assert unsigned.json() == {"detail": "unauthorized"}
     assert signed.status_code == 200
-    assert signed.json() == {"seen": {"chats": {}, "orders": {}}, "notices": []}
+    assert signed.json() == {"seen": {"chats": {}, "orders": {}, "messages": {}}, "notices": []}

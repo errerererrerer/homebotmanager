@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 enum class NoticeKind(val wireName: String) {
     REPLY("reply"),
     REPLY_FAILED("reply_failed"),
+    MESSAGE("message"),
     ORDER_WAITING("order_waiting"),
     ORDER_FINISHED("order_finished"),
     ORDER_LOST("order_lost")
@@ -86,6 +87,7 @@ fun Notice.target(): NoticeTarget? = when (kind) {
     NoticeKind.ORDER_WAITING -> NoticeTarget.Approvals
     NoticeKind.REPLY,
     NoticeKind.REPLY_FAILED,
+    NoticeKind.MESSAGE,
     NoticeKind.ORDER_FINISHED,
     NoticeKind.ORDER_LOST -> if (bot.isEmpty()) null else NoticeTarget.Chat(bot)
 }

@@ -5,6 +5,7 @@ import sqlite3
 import time
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from cryptography.hazmat.primitives import hashes
@@ -15,7 +16,16 @@ from fastapi.testclient import TestClient
 
 from roost.app import create_app
 from roost.config import DEFAULT_BOTS, BotConfig, Settings
-from roost.messages import NOTE_INTRO, BotMessage, MessagePage, NoteStyle, read_messages
+from roost.messages import (
+    NOTE_INTRO,
+    BotMessage,
+    MessagePage,
+    NoticeMessagePage,
+    NoteStyle,
+    read_messages,
+    read_notice_messages,
+    _fetch_rows,
+)
 from roost.security import (
     DEVICE_HEADER,
     KEY_HEADER,
@@ -71,6 +81,19 @@ def _create_database(path: Path, sessions: list[tuple[str, str]], messages: list
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             messages,
+        )
+        connection.commit()
+
+
+def _insert_message(database: Path, identifier: int, content: str) -> None:
+    """Add one committed assistant row to exercise a concurrent notice read."""
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute(
+            """
+            INSERT INTO messages (id, session_id, role, content, timestamp)
+            VALUES (?, 'telegram-session', 'assistant', ?, 200.0)
+            """,
+            (identifier, content),
         )
         connection.commit()
 
@@ -461,3 +484,200 @@ def test_read_messages_returns_none_without_messages_table(tmp_path: Path) -> No
         connection.commit()
 
     assert read_messages(tmp_path, "bot-coder", None, 2, NoteStyle("", "")) is None
+
+
+def test_read_notice_messages_without_after_returns_current_cursor(tmp_path: Path) -> None:
+    """The first notice read starts at the current sequence without history."""
+    database = tmp_path / "bot-coder" / "state.db"
+    _create_database(
+        database,
+        [("telegram-session", "telegram")],
+        [_row(1, "assistant", "old bot"), _row(2, "user", "old user", platform="tg-2")],
+    )
+
+    page = read_notice_messages(tmp_path, "bot-coder", None, 2, NoteStyle("", ""))
+
+    assert page == NoticeMessagePage(messages=[], cursor=2, more=False, reset=False)
+
+
+def test_read_notice_messages_pages_raw_rows(tmp_path: Path) -> None:
+    """Notice pages advance through raw rows and preserve the pagination flag."""
+    database = tmp_path / "bot-coder" / "state.db"
+    _create_database(
+        database,
+        [("telegram-session", "telegram")],
+        [_row(identifier, "assistant", f"message {identifier}") for identifier in range(1, 4)],
+    )
+    style = NoteStyle("", "")
+
+    first = read_notice_messages(tmp_path, "bot-coder", 0, 2, style)
+    second = read_notice_messages(tmp_path, "bot-coder", 2, 2, style)
+
+    assert first == NoticeMessagePage(
+        messages=[BotMessage(1, "bot", "message 1", 100.0), BotMessage(2, "bot", "message 2", 100.0)],
+        cursor=2,
+        more=True,
+        reset=False,
+    )
+    assert second == NoticeMessagePage(
+        messages=[BotMessage(3, "bot", "message 3", 100.0)], cursor=3, more=False, reset=False
+    )
+
+
+def test_read_notice_messages_resets_when_after_exceeds_sequence(tmp_path: Path) -> None:
+    """A cursor beyond a replaced database starts at the new current position."""
+    database = tmp_path / "bot-coder" / "state.db"
+    _create_database(database, [("telegram-session", "telegram")], [_row(1, "assistant", "latest")])
+
+    page = read_notice_messages(tmp_path, "bot-coder", 99, 2, NoteStyle("", ""))
+
+    assert page == NoticeMessagePage(messages=[], cursor=1, more=False, reset=True)
+
+
+def test_read_notice_messages_preserves_public_authors(tmp_path: Path) -> None:
+    """Keep public authors; filtering belongs to read_message_notices, not this read."""
+    database = tmp_path / "bot-coder" / "state.db"
+    _create_database(
+        database,
+        [("telegram-session", "telegram")],
+        [
+            _row(1, "assistant", "bot answer", timestamp=10.0),
+            _row(2, "user", "telegram question", platform="tg-2", timestamp=20.0),
+            _row(3, "user", "NOTE: report ASIDE hidden", timestamp=30.0),
+        ],
+    )
+
+    page = read_notice_messages(tmp_path, "bot-coder", 0, 10, NoteStyle("NOTE: ", " ASIDE"))
+
+    assert page == NoticeMessagePage(
+        messages=[
+            BotMessage(1, "bot", "bot answer", 10.0),
+            BotMessage(2, "user", "telegram question", 20.0),
+            BotMessage(3, "script", "report", 30.0),
+        ],
+        cursor=3,
+        more=False,
+        reset=False,
+    )
+
+
+def test_read_notice_messages_hidden_pages_advance_cursor(tmp_path: Path) -> None:
+    """Hidden and filtered rows still advance notice cursors without public messages."""
+    database = tmp_path / "bot-coder" / "state.db"
+    _create_database(
+        database,
+        [("telegram-session", "telegram")],
+        [
+            _row(1, "user", "NOTE: [roost] hidden one"),
+            _row(2, "user", "NOTE: [roost] hidden two"),
+            _row(3, "tool", "internal"),
+            _row(4, "assistant", "compressed", summary=1),
+        ],
+    )
+    style = NoteStyle("NOTE: ", "")
+
+    first = read_notice_messages(tmp_path, "bot-coder", 0, 2, style)
+    second = read_notice_messages(tmp_path, "bot-coder", 2, 2, style)
+
+    assert first == NoticeMessagePage(messages=[], cursor=2, more=True, reset=False)
+    assert second == NoticeMessagePage(messages=[], cursor=4, more=False, reset=False)
+
+
+def test_read_notice_messages_trims_note_aside(tmp_path: Path) -> None:
+    """A note suffix is trimmed without hiding otherwise public script rows."""
+    database = tmp_path / "bot-coder" / "state.db"
+    _create_database(
+        database,
+        [("telegram-session", "telegram")],
+        [
+            _row(1, "user", "NOTE: first ASIDE for the bot"),
+            _row(2, "user", "NOTE: second ASIDE for the bot"),
+        ],
+    )
+    style = NoteStyle("NOTE: ", " ASIDE")
+
+    page = read_notice_messages(tmp_path, "bot-coder", 0, 3, style)
+
+    assert page == NoticeMessagePage(
+        messages=[
+            BotMessage(1, "script", "first", 100.0),
+            BotMessage(2, "script", "second", 100.0),
+        ],
+        cursor=2,
+        more=False,
+        reset=False,
+    )
+
+
+def test_read_notice_messages_returns_none_for_missing_file(tmp_path: Path) -> None:
+    """A missing notice database is unavailable rather than an exception."""
+    assert read_notice_messages(tmp_path, "bot-coder", None, 2, NoteStyle("", "")) is None
+
+
+def test_read_notice_messages_returns_none_without_schema(tmp_path: Path) -> None:
+    """A database without the message schema is unavailable."""
+    database = tmp_path / "bot-coder" / "state.db"
+    database.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute("CREATE TABLE other (value INTEGER)")
+        connection.commit()
+
+    assert read_notice_messages(tmp_path, "bot-coder", None, 2, NoteStyle("", "")) is None
+
+
+def test_read_notice_messages_rejects_sqlite_sequence_without_message_schema(tmp_path: Path) -> None:
+    """A leftover SQLite sequence does not make an incompatible schema readable."""
+    database = tmp_path / "bot-coder" / "state.db"
+    database.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute("CREATE TABLE temporary (id INTEGER PRIMARY KEY AUTOINCREMENT)")
+        connection.execute("DROP TABLE temporary")
+        connection.commit()
+
+    assert read_notice_messages(tmp_path, "bot-coder", None, 2, NoteStyle("", "")) is None
+
+
+def test_read_notice_messages_returns_none_for_invalid_sqlite(tmp_path: Path) -> None:
+    """An invalid SQLite file is reported as unavailable."""
+    database = tmp_path / "bot-coder" / "state.db"
+    database.parent.mkdir(parents=True, exist_ok=True)
+    database.write_bytes(b"not a sqlite database")
+
+    assert read_notice_messages(tmp_path, "bot-coder", None, 2, NoteStyle("", "")) is None
+
+
+def test_read_notice_messages_includes_row_inserted_before_fetch(tmp_path: Path) -> None:
+    """A row committed between the sequence read and row query is not skipped."""
+    database = tmp_path / "bot-coder" / "state.db"
+    _create_database(database, [("telegram-session", "telegram")], [_row(1, "assistant", "old")])
+
+    def insert_before_fetch(
+        connection: sqlite3.Connection, after: int | None, limit: int
+    ) -> tuple[list[tuple[int, str, str, float, str | None]], int | None, bool]:
+        _insert_message(database, 2, "new")
+        return _fetch_rows(connection, after, limit)
+
+    with patch("roost.messages._fetch_rows", new=insert_before_fetch):
+        page = read_notice_messages(tmp_path, "bot-coder", 1, 10, NoteStyle("", ""))
+
+    assert page == NoticeMessagePage(messages=[BotMessage(2, "bot", "new", 200.0)], cursor=2, more=False, reset=False)
+
+
+def test_read_notice_messages_defers_row_inserted_after_fetch(tmp_path: Path) -> None:
+    """A row committed after the row query remains available at the next cursor."""
+    database = tmp_path / "bot-coder" / "state.db"
+    _create_database(database, [("telegram-session", "telegram")], [_row(1, "assistant", "old")])
+
+    def insert_after_fetch(
+        connection: sqlite3.Connection, after: int | None, limit: int
+    ) -> tuple[list[tuple[int, str, str, float, str | None]], int | None, bool]:
+        result = _fetch_rows(connection, after, limit)
+        _insert_message(database, 2, "new")
+        return result
+
+    with patch("roost.messages._fetch_rows", new=insert_after_fetch):
+        first = read_notice_messages(tmp_path, "bot-coder", 1, 10, NoteStyle("", ""))
+    second = read_notice_messages(tmp_path, "bot-coder", 1, 10, NoteStyle("", ""))
+
+    assert first == NoticeMessagePage(messages=[], cursor=1, more=False, reset=False)
+    assert second == NoticeMessagePage(messages=[BotMessage(2, "bot", "new", 200.0)], cursor=2, more=False, reset=False)

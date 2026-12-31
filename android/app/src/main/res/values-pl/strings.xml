@@ -196,9 +196,13 @@
     <string name="usage_speed_idle">Teraz: 0 tokenów/s, model nic nie robi</string>
     <string name="usage_speed_input">Polecenie przeczytane z prędkością %1$s tokenów/s</string>
     <string name="notice_channel_watch">Połączenie z PC</string>
-    <string name="notice_channel_replies">Odpowiedzi botów</string>
+    <string name="notice_channel_replies">Wiadomości botów</string>
     <string name="notice_channel_orders">Zlecenia</string>
-    <string name="notice_watching">Czeka na wiadomości z PC</string>
+    <string name="notice_connecting">Łączenie z PC</string>
+    <string name="notice_connected">Połączono z PC</string>
+    <string name="notice_disconnected">Brak połączenia z PC</string>
+    <string name="notice_permanent_info">Powiadomienie o połączeniu można ukryć. Wiadomości botów i zlecenia nadal będą przychodzić.</string>
+    <string name="notice_hide_permanent">Ukryj stałe powiadomienie</string>
     <string name="notice_reply_failed">%1$s: brak odpowiedzi, błąd</string>
     <string name="notice_order_waiting">Zlecenie czeka na zgodę</string>
     <string name="notice_order_finished">Zlecenie zakończone</string>

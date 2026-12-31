@@ -72,7 +72,7 @@ fun ChatScreen(
     modifier: Modifier = Modifier
 ) {
     val selectedBot = rememberSaveable { mutableStateOf<String?>(null) }
-    val bot = selectBot(bots, selectedBot.value)
+    val bot = selectBot(bots, selectedBot.value, requestedBot)
     LaunchedEffect(bot) {
         if (selectedBot.value != bot) {
             selectedBot.value = bot
