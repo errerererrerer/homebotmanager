@@ -13,10 +13,10 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from homebotmanager.app import create_app
-from homebotmanager.config import DEFAULT_BOTS, BotConfig, Settings
-from homebotmanager.messages import NOTE_INTRO, BotMessage, MessagePage, NoteStyle, read_messages
-from homebotmanager.security import (
+from roost.app import create_app
+from roost.config import DEFAULT_BOTS, BotConfig, Settings
+from roost.messages import NOTE_INTRO, BotMessage, MessagePage, NoteStyle, read_messages
+from roost.security import (
     DEVICE_HEADER,
     KEY_HEADER,
     NONCE_HEADER,
@@ -24,7 +24,7 @@ from homebotmanager.security import (
     TIME_HEADER,
     canonical_request,
 )
-from homebotmanager.store import Phone, save_phone
+from roost.store import Phone, save_phone
 
 
 def _row(identifier: int, role: str, content: str | None, **options: object) -> tuple[object, ...]:
@@ -394,7 +394,7 @@ def test_read_messages_cleans_last_aside_and_hides_internal_scripts(tmp_path: Pa
         [
             _row(1, "user", "NOTE: one ASIDE two ASIDE three"),
             _row(2, "user", "NOTE: plain report"),
-            _row(3, "user", "NOTE: [homebotmanager] internal"),
+            _row(3, "user", "NOTE: [roost] internal"),
             _row(4, "user", "unprefixed"),
             _row(5, "user", f"NOTE: [earlier] {NOTE_INTRO}"),
         ],

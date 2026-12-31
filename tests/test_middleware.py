@@ -21,10 +21,10 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from starlette.types import Message, Scope
 
-from homebotmanager.app import create_app
-from homebotmanager.config import Settings
-from homebotmanager.pairing import create_pairing_code
-from homebotmanager.security import (
+from roost.app import create_app
+from roost.config import Settings
+from roost.pairing import create_pairing_code
+from roost.security import (
     DEVICE_HEADER,
     KEY_HEADER,
     NONCE_HEADER,
@@ -32,7 +32,7 @@ from homebotmanager.security import (
     TIME_HEADER,
     canonical_request,
 )
-from homebotmanager.store import Phone, consume_nonce, delete_phone, load_phone, load_pairing_state, save_phone
+from roost.store import Phone, consume_nonce, delete_phone, load_phone, load_pairing_state, save_phone
 
 
 @dataclass(frozen=True)
@@ -216,13 +216,13 @@ def test_pair_endpoint_accepts_valid_fields(keys: SigningKeys, settings: Setting
 def test_pairing_failures_have_the_same_forbidden_response(keys: SigningKeys, settings: Settings) -> None:
     """Wrong, reused and expired codes all return the same 403 body."""
     create_pairing_code(settings.state_dir, now=100)
-    with patch("homebotmanager.app.time.time", return_value=200):
+    with patch("roost.app.time.time", return_value=200):
         wrong = _post_pair(settings, _pair_payload(keys, "wrong-code"))
         valid_payload = _pair_payload(keys, create_pairing_code(settings.state_dir, now=200))
         valid = _post_pair(settings, valid_payload)
         reused = _post_pair(settings, valid_payload)
     expired_payload = _pair_payload(keys, create_pairing_code(settings.state_dir, now=100))
-    with patch("homebotmanager.app.time.time", return_value=401):
+    with patch("roost.app.time.time", return_value=401):
         expired = _post_pair(settings, expired_payload)
 
     assert valid[0] == 200
@@ -235,7 +235,7 @@ def test_concurrent_pairing_has_one_winner(keys: SigningKeys, settings: Settings
     payload = _pair_payload(keys, code)
 
     with (
-        patch("homebotmanager.app.time.time", return_value=200),
+        patch("roost.app.time.time", return_value=200),
         ThreadPoolExecutor(max_workers=2) as executor,
     ):
         responses = list(executor.map(_post_pair, [settings, settings], [payload, payload]))
@@ -388,7 +388,7 @@ def test_successful_request_cleans_expired_nonces(keys: SigningKeys, settings: S
     assert consume_nonce(settings.state_dir, phone.device_id, old_nonce, 100) is True
     fields = RequestFields(method="GET", path="/v1/test", nonce=fresh_nonce, timestamp=1000)
 
-    with patch("homebotmanager.security.time.time", return_value=1000):
+    with patch("roost.security.time.time", return_value=1000):
         response = _request_with_fields(settings, keys, phone, fields)
 
     assert (response.status_code, response.json()) == (200, {"result": "ok"})
@@ -416,7 +416,7 @@ def test_state_io_error_returns_generic_500(keys: SigningKeys, settings: Setting
     route = Mock(return_value={"result": "ok"})
     app.add_api_route("/v1/test", lambda: route.return_value, methods=["GET"])
     fields = RequestFields()
-    with patch("homebotmanager.store._atomic_write_json", side_effect=OSError("private disk detail")):
+    with patch("roost.store._atomic_write_json", side_effect=OSError("private disk detail")):
         response = _request_with_fields(settings, keys, phone, fields, app)
     route.assert_not_called()
     assert (response.status_code, response.json()) == (500, {"detail": "internal error"})
@@ -434,7 +434,7 @@ def test_invalid_utf8_in_raw_path_or_query_is_unauthorized(
     fields = RequestFields()
     headers = _signed_headers(keys, phone, fields)
     scope = _http_scope(headers, raw_path=raw_path, query_string=query_string)
-    with patch("homebotmanager.security.verify_signature") as verify_mock:
+    with patch("roost.security.verify_signature") as verify_mock:
         sent, calls = asyncio.run(_invoke_asgi(app, scope))
     assert sent[0]["status"] == 401
     assert sent[1]["body"] == b'{"detail":"unauthorized"}'
@@ -469,7 +469,7 @@ def test_invalid_signature_does_not_consume_nonce(keys: SigningKeys, settings: S
     fields = RequestFields()
     fields.headers = _signed_headers(keys, phone, fields)
     fields.headers[SIGNATURE_HEADER] = "not-base64!"
-    with patch("homebotmanager.store.consume_nonce") as consume_mock:
+    with patch("roost.store.consume_nonce") as consume_mock:
         response = _request_with_fields(settings, keys, phone, fields)
     assert (response.status_code, response.json()) == (401, {"detail": "unauthorized"})
     consume_mock.assert_not_called()
@@ -516,7 +516,7 @@ def test_invalid_authentication_fields_have_one_response(
     """Malformed selectors, times, signatures and nonces never reveal a reason."""
     fields.headers = _signed_headers(keys, phone, fields)
     fields.headers.update(mutation)
-    with patch("homebotmanager.store.consume_nonce") as consume_mock:
+    with patch("roost.store.consume_nonce") as consume_mock:
         response = _request_with_fields(settings, keys, phone, fields)
     assert (response.status_code, response.json()) == (401, {"detail": "unauthorized"})
     consume_mock.assert_not_called()

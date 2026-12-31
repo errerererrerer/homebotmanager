@@ -9,10 +9,10 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from homebotmanager.bots import BotStatus
-from homebotmanager.config import BotConfig, ModelConfig, Settings
-from homebotmanager.doctor import check_settings
-from homebotmanager.__main__ import main
+from roost.bots import BotStatus
+from roost.config import BotConfig, ModelConfig, Settings
+from roost.doctor import check_settings
+from roost.__main__ import main
 
 
 def _settings(
@@ -162,7 +162,7 @@ def test_check_settings_state_directory(tmp_path, case, expected) -> None:
         lines = check_settings(_settings(tmp_path, state_dir=state_dir), runner, registry=_registry("running"))
     else:
         with patch(
-            "homebotmanager.doctor.os.access",
+            "roost.doctor.os.access",
             side_effect=lambda _path, mode: case != "unwritable" and mode == os.W_OK,
         ):
             lines = check_settings(_settings(tmp_path, state_dir=state_dir), runner, registry=_registry("running"))
@@ -204,10 +204,10 @@ def test_check_settings_warns_for_unsuccessful_tailscale(tmp_path, result, failu
 def test_check_cli_prints_lines_and_uses_fail_exit_status(tmp_path, capsys, lines, expected, error) -> None:
     """The check command prints diagnostics and returns the documented status."""
     with (
-        patch("homebotmanager.__main__.load_settings", return_value=_settings(tmp_path), side_effect=error),
-        patch("homebotmanager.__main__.check_settings", return_value=lines),
+        patch("roost.__main__.load_settings", return_value=_settings(tmp_path), side_effect=error),
+        patch("roost.__main__.check_settings", return_value=lines),
     ):
-        result = main(["check", "--config", str(tmp_path / "homebotmanager.toml")])
+        result = main(["check", "--config", str(tmp_path / "roost.toml")])
 
     captured = capsys.readouterr()
     expected_output = (
@@ -218,7 +218,7 @@ def test_check_cli_prints_lines_and_uses_fail_exit_status(tmp_path, capsys, line
     assert captured.err == ""
 
 
-@pytest.mark.parametrize("config_value", ["homebotmanager.toml", "~/homebotmanager.toml"])
+@pytest.mark.parametrize("config_value", ["roost.toml", "~/roost.toml"])
 def test_check_cli_normalizes_config_path(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -229,8 +229,8 @@ def test_check_cli_normalizes_config_path(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
     with (
-        patch("homebotmanager.__main__.load_settings", return_value=_settings(tmp_path)) as load,
-        patch("homebotmanager.__main__.check_settings", return_value=["OK Bots directory: ready"]),
+        patch("roost.__main__.load_settings", return_value=_settings(tmp_path)) as load,
+        patch("roost.__main__.check_settings", return_value=["OK Bots directory: ready"]),
     ):
         result = main(["check", "--config", config_value])
 
@@ -238,4 +238,4 @@ def test_check_cli_normalizes_config_path(
     assert result == 0
     assert captured.out == "OK Bots directory: ready\n"
     assert captured.err == ""
-    load.assert_called_once_with(tmp_path / "homebotmanager.toml")
+    load.assert_called_once_with(tmp_path / "roost.toml")

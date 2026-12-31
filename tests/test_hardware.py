@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from homebotmanager.hardware import read_cpu, read_cpu_temperature, read_gpu, read_memory
+from roost.hardware import read_cpu, read_cpu_temperature, read_gpu, read_memory
 
 
 def _write_stat(path: Path, rows: dict[str, tuple[int, int, int, int]]) -> None:

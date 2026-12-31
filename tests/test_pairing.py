@@ -12,9 +12,9 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from homebotmanager.__main__ import main
-from homebotmanager.pairing import create_pairing_code, register_phone, validate_pairing
-from homebotmanager.store import PairingState, Phone, load_pairing_state, load_phone, save_phone
+from roost.__main__ import main
+from roost.pairing import create_pairing_code, register_phone, validate_pairing
+from roost.store import PairingState, Phone, load_pairing_state, load_phone, save_phone
 
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "signing_vectors.json"
 
@@ -44,7 +44,7 @@ def valid_phone_fixture(pairing_keys: tuple[str, str]) -> Phone:
 @pytest.fixture(name="cli_config")
 def cli_config_fixture(tmp_path: Path) -> Path:
     """Create an isolated absolute TOML configuration for CLI tests."""
-    path = tmp_path / "homebotmanager.toml"
+    path = tmp_path / "roost.toml"
     path.write_text(
         'host = "127.0.0.1"\n'
         "port = 8650\n"
@@ -63,7 +63,7 @@ def _digest(code: str) -> str:
 def test_create_pairing_code_replaces_previous_and_persists_only_metadata(tmp_path: Path) -> None:
     """A new code atomically replaces the old hash and stores no raw code."""
     choices = ["A"] * 10 + ["B"] * 10
-    with patch("homebotmanager.pairing.secrets.choice", side_effect=choices):
+    with patch("roost.pairing.secrets.choice", side_effect=choices):
         first = create_pairing_code(tmp_path, now=100)
         second = create_pairing_code(tmp_path, now=200)
 
@@ -195,7 +195,7 @@ def test_register_phone_validates_before_consuming_code(tmp_path: Path, valid_ph
 
 def test_pair_command_creates_code_from_config(cli_config: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """The pair PC command prints a code persisted with the configured state."""
-    with patch("homebotmanager.pairing.time.time", return_value=1000):
+    with patch("roost.pairing.time.time", return_value=1000):
         result = main(["pair", "--config", str(cli_config)])
 
     captured = capsys.readouterr()

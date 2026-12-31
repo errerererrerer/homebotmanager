@@ -3,9 +3,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "homebotmanager"
+name = "roost"
 version = "0.1.0"
-description = "Local gateway between the Android app and the bots on one PC"
+description = "Roost: Hermes bots, in your pocket"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE.md"]
@@ -26,7 +26,7 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["homebotmanager*"]
+include = ["roost*"]
 
 [tool.black]
 line-length = 120

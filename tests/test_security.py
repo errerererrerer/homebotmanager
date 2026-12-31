@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from homebotmanager.security import (
+from roost.security import (
     DEVICE_HEADER,
     KEY_HEADER,
     NONCE_HEADER,
@@ -30,11 +30,11 @@ FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "signing_vectors.j
 def test_header_constants_match_the_request_contract() -> None:
     """The public header constants have the exact names required by the contract."""
     assert (DEVICE_HEADER, KEY_HEADER, TIME_HEADER, NONCE_HEADER, SIGNATURE_HEADER) == (
-        "X-HomeBotManager-Device",
-        "X-HomeBotManager-Key",
-        "X-HomeBotManager-Time",
-        "X-HomeBotManager-Nonce",
-        "X-HomeBotManager-Signature",
+        "X-Roost-Device",
+        "X-Roost-Key",
+        "X-Roost-Time",
+        "X-Roost-Nonce",
+        "X-Roost-Signature",
     )
 
 

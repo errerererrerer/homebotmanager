@@ -15,7 +15,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from homebotmanager.store import (
+from roost.store import (
     Phone,
     _atomic_write_json,
     cleanup_nonces,
@@ -150,8 +150,8 @@ def test_state_permissions_and_atomic_locked_writes(tmp_path: Path, phone_keys: 
     phone = _make_phone("phone-123", phone_keys)
 
     with (
-        patch("homebotmanager.store.os.replace", wraps=os.replace) as replace_mock,
-        patch("homebotmanager.store.fcntl.flock", wraps=fcntl.flock) as flock_mock,
+        patch("roost.store.os.replace", wraps=os.replace) as replace_mock,
+        patch("roost.store.fcntl.flock", wraps=fcntl.flock) as flock_mock,
     ):
         save_phone(tmp_path, phone)
 
@@ -222,8 +222,8 @@ def test_cleanup_nonces_keeps_completed_writes_after_later_failure(tmp_path: Pat
         real_atomic_write(path, data)
 
     with (
-        patch("homebotmanager.store.Path.glob", return_value=[first, second]),
-        patch("homebotmanager.store._atomic_write_json", side_effect=fail_on_second),
+        patch("roost.store.Path.glob", return_value=[first, second]),
+        patch("roost.store._atomic_write_json", side_effect=fail_on_second),
         pytest.raises(OSError, match="disk full"),
     ):
         cleanup_nonces(tmp_path, 1000)
@@ -235,8 +235,8 @@ def test_cleanup_nonces_keeps_completed_writes_after_later_failure(tmp_path: Pat
 def test_lock_fdopen_failure_closes_descriptor(tmp_path: Path) -> None:
     """A lock stream wrapper failure does not leak its raw descriptor."""
     with (
-        patch("homebotmanager.store.os.fdopen", side_effect=OSError("fdopen failed")),
-        patch("homebotmanager.store.os.close", wraps=os.close) as close_mock,
+        patch("roost.store.os.fdopen", side_effect=OSError("fdopen failed")),
+        patch("roost.store.os.close", wraps=os.close) as close_mock,
         pytest.raises(OSError, match="fdopen failed"),
     ):
         load_phone(tmp_path, "phone-123")
@@ -247,8 +247,8 @@ def test_lock_fdopen_failure_closes_descriptor(tmp_path: Path) -> None:
 def test_atomic_write_fdopen_failure_closes_descriptor(tmp_path: Path) -> None:
     """A temporary stream wrapper failure closes the descriptor and removes the file."""
     with (
-        patch("homebotmanager.store.os.fdopen", side_effect=OSError("fdopen failed")),
-        patch("homebotmanager.store.os.close", wraps=os.close) as close_mock,
+        patch("roost.store.os.fdopen", side_effect=OSError("fdopen failed")),
+        patch("roost.store.os.close", wraps=os.close) as close_mock,
         pytest.raises(OSError, match="fdopen failed"),
     ):
         _atomic_write_json(tmp_path / "state.json", {})
@@ -262,8 +262,8 @@ def test_atomic_write_fchmod_failure_closes_descriptor(tmp_path: Path) -> None:
     descriptor, temporary_name = tempfile.mkstemp(dir=tmp_path)
     temporary_path = Path(temporary_name)
     with (
-        patch("homebotmanager.store.tempfile.mkstemp", return_value=(descriptor, temporary_name)),
-        patch("homebotmanager.store.os.fchmod", side_effect=OSError("fchmod failed")),
+        patch("roost.store.tempfile.mkstemp", return_value=(descriptor, temporary_name)),
+        patch("roost.store.os.fchmod", side_effect=OSError("fchmod failed")),
         pytest.raises(OSError, match="fchmod failed"),
     ):
         _atomic_write_json(temporary_path, {})

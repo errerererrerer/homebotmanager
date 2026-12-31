@@ -15,14 +15,14 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from homebotmanager.app import create_app
-from homebotmanager.bot_client import BotError, BotReply, ask_bot
-from homebotmanager.bots import BotRegistry
-from homebotmanager.chat import ChatRequest, ChatService, FinishedChat, create_router
-from homebotmanager.config import DEFAULT_BOTS, BotConfig, Settings
-from homebotmanager.conversations import load_conversation, load_message_job, save_conversation
-from homebotmanager.jobs import JobManager
-from homebotmanager.security import DEVICE_HEADER
+from roost.app import create_app
+from roost.bot_client import BotError, BotReply, ask_bot
+from roost.bots import BotRegistry
+from roost.chat import ChatRequest, ChatService, FinishedChat, create_router
+from roost.config import DEFAULT_BOTS, BotConfig, Settings
+from roost.conversations import load_conversation, load_message_job, save_conversation
+from roost.jobs import JobManager
+from roost.security import DEVICE_HEADER
 
 
 def _service(tmp_path: Path, ask: Mock | None = None) -> ChatService:
@@ -56,9 +56,9 @@ def _http_app(
         bots=bots,
     )
     with ExitStack() as stack:
-        stack.enter_context(patch("homebotmanager.app.ask_bot", new=ask))
+        stack.enter_context(patch("roost.app.ask_bot", new=ask))
         if audit is not None:
-            stack.enter_context(patch("homebotmanager.app.write_audit", new=audit))
+            stack.enter_context(patch("roost.app.write_audit", new=audit))
         return create_app(settings)
 
 
@@ -73,7 +73,7 @@ def _post_chat(
 ) -> Response:
     """Post a chat payload through the application with authentication isolated."""
     headers = {DEVICE_HEADER: device_id, "Content-Type": "application/json"}
-    with patch("homebotmanager.app.verify_request"), TestClient(app) as client:
+    with patch("roost.app.verify_request"), TestClient(app) as client:
         if isinstance(payload, bytes):
             return client.post(f"/v1/chat/{bot}", content=payload, headers=headers)
         return client.post(f"/v1/chat/{bot}", json=payload, headers=headers)
@@ -81,13 +81,13 @@ def _post_chat(
 
 def _get_chat(app: FastAPI, bot: str, job_id: str, device_id: str = "phone") -> Response:
     """Get one chat result through the application with authentication isolated."""
-    with patch("homebotmanager.app.verify_request"), TestClient(app) as client:
+    with patch("roost.app.verify_request"), TestClient(app) as client:
         return client.get(f"/v1/chat/{bot}/{job_id}", headers={DEVICE_HEADER: device_id})
 
 
 def _get_status(app: FastAPI) -> Response:
     """Get the composed status endpoint with authentication isolated."""
-    with patch("homebotmanager.app.verify_request"), TestClient(app) as client:
+    with patch("roost.app.verify_request"), TestClient(app) as client:
         return client.get("/v1/status", headers={DEVICE_HEADER: "phone"})
 
 
@@ -133,7 +133,7 @@ def test_start_accepts_message_with_group_state(tmp_path: Path, state: bool | No
     ask = Mock(return_value=BotReply(text="answer", session_id="session"))
     service = _service(tmp_path, ask)
 
-    with patch("homebotmanager.status.group_running", return_value=state) as group_mock:
+    with patch("roost.status.group_running", return_value=state) as group_mock:
         job_id = service.start("phone", "bot-coder", ChatRequest(message="hello"))
 
     group_mock.assert_not_called()
@@ -254,9 +254,7 @@ def test_session_write_error_is_internal_and_allows_a_retry(tmp_path: Path) -> N
     ask = Mock(return_value=BotReply(text="answer", session_id="session-id"))
     service = _service(tmp_path, ask)
 
-    with patch(
-        "homebotmanager.chat.save_conversation", side_effect=[OSError("private disk detail"), None]
-    ) as save_mock:
+    with patch("roost.chat.save_conversation", side_effect=[OSError("private disk detail"), None]) as save_mock:
         first_id = service.start("phone", "bot-coder", ChatRequest(message="first"))
         first = _wait_result(service, "phone", "bot-coder", first_id, "failed")
         assert first == {"status": "failed", "detail": "internal error"}
@@ -443,7 +441,7 @@ def test_chat_post_with_file_appends_attachment_and_replays(tmp_path: Path, mess
     assert response.status_code == 202
     job_id = response.json()["job_id"]
     assert _wait_http_result(app, "bot-coder", job_id)["status"] == "done"
-    path = str(tmp_path / "bots" / "bot-coder" / "cache" / "homebotmanager" / "aaaaaaaa-report.pdf")
+    path = str(tmp_path / "bots" / "bot-coder" / "cache" / "roost" / "aaaaaaaa-report.pdf")
     expected = (message + "\n\n" if message else "") + f"[Attached file: {path}. Open it before answering.]"
     assert ask.call_args.args[1:] == ("bot-coder", expected, None)
     assert Path(path).read_bytes() == b"abc"
@@ -464,7 +462,7 @@ def test_chat_file_error_and_retry(tmp_path: Path, error: Exception, status: int
     (tmp_path / "bots" / "bot-coder").mkdir(parents=True)
     payload = dict(_FILE_PAYLOAD)
     payload["message_id"] = "b" * 32
-    with patch("homebotmanager.delivery.BotFiles.deliver", side_effect=error):
+    with patch("roost.delivery.BotFiles.deliver", side_effect=error):
         first = _post_chat(app, payload)
     assert (first.status_code, first.json()) == (status, {"detail": detail})
     ask.assert_not_called()
@@ -520,12 +518,12 @@ def test_chat_post_accepts_message_with_group_state(tmp_path: Path, state: bool 
     ask = Mock(return_value=BotReply(text="answer", session_id="session"))
 
     with (
-        patch("homebotmanager.status.group_running", return_value=state),
+        patch("roost.status.group_running", return_value=state),
         patch(
-            "homebotmanager.status.service_states",
+            "roost.status.service_states",
             return_value={"mistral-server": "active", "qwen-server": "inactive"},
         ),
-        patch("homebotmanager.bots.BotRegistry.statuses", return_value=[]),
+        patch("roost.bots.BotRegistry.statuses", return_value=[]),
     ):
         app = _http_app(tmp_path, ask)
         status = _get_status(app)
@@ -660,7 +658,7 @@ def test_message_job_storage_errors_are_generic_and_allow_retry(
     app = _http_app(tmp_path, ask)
     payload: dict[str, object] = {"message": "first", "message_id": "a" * 32}
 
-    with patch(f"homebotmanager.chat.{operation}", side_effect=error_type("private storage detail")):
+    with patch(f"roost.chat.{operation}", side_effect=error_type("private storage detail")):
         first = _post_chat(app, payload)
 
     assert (first.status_code, first.json()) == (500, {"detail": "internal error"})
@@ -695,7 +693,7 @@ def test_submit_failure_preserves_original_error_when_forget_fails(tmp_path: Pat
     jobs, service = _failed_submit_service(tmp_path)
 
     with (
-        patch("homebotmanager.chat.forget_message_job", side_effect=error_type("cleanup failed")),
+        patch("roost.chat.forget_message_job", side_effect=error_type("cleanup failed")),
         pytest.raises(RuntimeError, match="start failed"),
     ):
         service.start(
@@ -716,7 +714,7 @@ def test_submit_failure_base_cleanup_error_releases_pair(tmp_path: Path, excepti
     jobs, service = _failed_submit_service(tmp_path)
 
     with (
-        patch("homebotmanager.chat.forget_message_job", side_effect=exception_type("cleanup failed")),
+        patch("roost.chat.forget_message_job", side_effect=exception_type("cleanup failed")),
         pytest.raises(exception_type, match="cleanup failed"),
     ):
         service.start(

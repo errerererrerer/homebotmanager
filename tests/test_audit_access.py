@@ -9,11 +9,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from homebotmanager.__main__ import main
-from homebotmanager.app import create_app
-from homebotmanager.audit import write_audit
-from homebotmanager.config import Settings
-from homebotmanager.security import DEVICE_HEADER, NONCE_HEADER, SIGNATURE_HEADER, TIME_HEADER
+from roost.__main__ import main
+from roost.app import create_app
+from roost.audit import write_audit
+from roost.config import Settings
+from roost.security import DEVICE_HEADER, NONCE_HEADER, SIGNATURE_HEADER, TIME_HEADER
 
 DEVICE_ID = "phone-123"
 PAIRING_CODE = "pairing-secret"
@@ -56,7 +56,7 @@ def _reader() -> Mock:
 
 def _decision_app(tmp_path: Path, reader: Mock) -> FastAPI:
     """Compose the real application with an isolated order reader."""
-    with patch("homebotmanager.app.ApprovalReader", return_value=reader):
+    with patch("roost.app.ApprovalReader", return_value=reader):
         return create_app(_settings(tmp_path))
 
 
@@ -73,7 +73,7 @@ def _post_decision(app: FastAPI, payload: dict[str, object]) -> Response:
         NONCE_HEADER: "decision-nonce-0001",
         SIGNATURE_HEADER: SIGNATURE_VALUE,
     }
-    with patch("homebotmanager.app.verify_request"), TestClient(app) as client:
+    with patch("roost.app.verify_request"), TestClient(app) as client:
         return client.post(f"/v1/approvals/{ORDER_ID}", json=payload, headers=headers)
 
 
@@ -87,9 +87,9 @@ def test_http_pair_audits_after_registration_without_secrets(tmp_path: Path) -> 
     calls.attach_mock(audit, "audit")
 
     with (
-        patch("homebotmanager.app.secrets.token_hex", return_value=DEVICE_ID),
-        patch("homebotmanager.app.register_phone", new=register),
-        patch("homebotmanager.app.write_audit", new=audit),
+        patch("roost.app.secrets.token_hex", return_value=DEVICE_ID),
+        patch("roost.app.register_phone", new=register),
+        patch("roost.app.write_audit", new=audit),
     ):
         app = create_app(settings)
         response = _post_pair(app, _pair_payload())
@@ -107,9 +107,9 @@ def test_http_pair_failure_does_not_write_an_event(tmp_path: Path) -> None:
     """A rejected pairing code cannot create an audit event."""
     settings = _settings(tmp_path)
     with (
-        patch("homebotmanager.app.secrets.token_hex", return_value=DEVICE_ID),
-        patch("homebotmanager.app.register_phone", return_value=False),
-        patch("homebotmanager.app.write_audit") as audit,
+        patch("roost.app.secrets.token_hex", return_value=DEVICE_ID),
+        patch("roost.app.register_phone", return_value=False),
+        patch("roost.app.write_audit") as audit,
     ):
         app = create_app(settings)
         response = _post_pair(app, _pair_payload())
@@ -122,9 +122,9 @@ def test_http_pair_audit_error_is_a_safe_500(tmp_path: Path) -> None:
     """An audit failure after registration returns no device id or private error."""
     settings = _settings(tmp_path)
     with (
-        patch("homebotmanager.app.secrets.token_hex", return_value=DEVICE_ID),
-        patch("homebotmanager.app.register_phone", return_value=True),
-        patch("homebotmanager.app.write_audit", side_effect=OSError("private audit detail")),
+        patch("roost.app.secrets.token_hex", return_value=DEVICE_ID),
+        patch("roost.app.register_phone", return_value=True),
+        patch("roost.app.write_audit", side_effect=OSError("private audit detail")),
     ):
         app = create_app(settings)
         response = _post_pair(app, _pair_payload())
@@ -144,8 +144,8 @@ def test_decision_audit_precedes_save_and_excludes_signature(tmp_path: Path) -> 
     calls.attach_mock(save, "save")
 
     with (
-        patch("homebotmanager.app.write_audit", new=audit),
-        patch("homebotmanager.decisions.save_decision", new=save),
+        patch("roost.app.write_audit", new=audit),
+        patch("roost.decisions.save_decision", new=save),
     ):
         app = _decision_app(tmp_path, reader)
         response = _post_decision(app, _decision_payload())
@@ -161,7 +161,7 @@ def test_decision_audit_precedes_save_and_excludes_signature(tmp_path: Path) -> 
 
 def test_decision_audit_error_blocks_the_decision_file(tmp_path: Path) -> None:
     """An audit error returns 500 before any decision file is created."""
-    with patch("homebotmanager.app.write_audit", side_effect=OSError("private audit detail")):
+    with patch("roost.app.write_audit", side_effect=OSError("private audit detail")):
         app = _decision_app(tmp_path, _reader())
         response = _post_decision(app, _decision_payload())
 
@@ -189,7 +189,7 @@ def test_decision_refusals_do_not_write_an_event(tmp_path: Path, mode: str, stat
     else:
         payload["plan"] = "plan-other.md"
 
-    with patch("homebotmanager.app.write_audit") as audit:
+    with patch("roost.app.write_audit") as audit:
         app = _decision_app(tmp_path, reader)
         response = _post_decision(app, payload)
 
@@ -208,9 +208,9 @@ def test_cli_pair_audits_before_code_creation(tmp_path: Path, capsys: pytest.Cap
     calls.attach_mock(create, "create")
 
     with (
-        patch("homebotmanager.__main__.load_settings", return_value=settings),
-        patch("homebotmanager.__main__.write_audit", new=audit),
-        patch("homebotmanager.__main__.create_pairing_code", new=create),
+        patch("roost.__main__.load_settings", return_value=settings),
+        patch("roost.__main__.write_audit", new=audit),
+        patch("roost.__main__.create_pairing_code", new=create),
     ):
         result = main(["pair", "--config", "unused"])
 
@@ -231,9 +231,9 @@ def test_cli_revoke_audits_before_deleting_phone(tmp_path: Path, capsys: pytest.
     calls.attach_mock(delete, "delete")
 
     with (
-        patch("homebotmanager.__main__.load_settings", return_value=settings),
-        patch("homebotmanager.__main__.write_audit", new=audit),
-        patch("homebotmanager.__main__.delete_phone", new=delete),
+        patch("roost.__main__.load_settings", return_value=settings),
+        patch("roost.__main__.write_audit", new=audit),
+        patch("roost.__main__.delete_phone", new=delete),
     ):
         result = main(["revoke", DEVICE_ID, "--config", "unused"])
 
@@ -251,10 +251,10 @@ def test_cli_audit_error_prevents_action(tmp_path: Path, command: str, capsys: p
     """A CLI audit error is nonzero, static and prevents the requested action."""
     settings = _settings(tmp_path)
     with (
-        patch("homebotmanager.__main__.load_settings", return_value=settings),
-        patch("homebotmanager.__main__.write_audit", side_effect=OSError("private audit detail")),
-        patch("homebotmanager.__main__.create_pairing_code") as create,
-        patch("homebotmanager.__main__.delete_phone") as delete,
+        patch("roost.__main__.load_settings", return_value=settings),
+        patch("roost.__main__.write_audit", side_effect=OSError("private audit detail")),
+        patch("roost.__main__.create_pairing_code") as create,
+        patch("roost.__main__.delete_phone") as delete,
     ):
         argv = ["pair", "--config", "unused"] if command == "pair" else ["revoke", DEVICE_ID, "--config", "unused"]
         result = main(argv)

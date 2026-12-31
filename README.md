@@ -1,6 +1,8 @@
-# HomeBotManager
+# Roost: Hermes bots, in your pocket
 
-HomeBotManager connects an Android phone to Hermes Agent bots running on one PC; the repository contains the Python server in `homebotmanager/` and the Android app in `android/`. It provides signed remote control, status, conversations and approval workflows.
+<img src="docs/logo.svg" alt="Roost logo" width="128">
+
+Roost connects an Android phone to Hermes Agent bots running on one PC; the repository contains the Python server in `roost/` and the Android app in `android/`. It provides signed remote control, status, conversations and approval workflows.
 
 ## Prerequisites
 
@@ -15,12 +17,12 @@ HomeBotManager connects an Android phone to Hermes Agent bots running on one PC;
 Replace `/absolute/path/to/bots` with the absolute bot directory. Install JDK 21 and Android SDK 37 before the APK commands and set `ANDROID_HOME` as described below.
 
 ```console
-git clone https://github.com/errerererrerer/homebotmanager.git
-cd homebotmanager
+git clone https://github.com/errerererrerer/roost.git
+cd roost
 ./install.sh /absolute/path/to/bots
 (cd android && ./gradlew assembleDebug)
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-.venv/bin/python -m homebotmanager pair --config ~/.config/homebotmanager/homebotmanager.toml
+.venv/bin/python -m roost pair --config ~/.config/roost/roost.toml
 ```
 
 `install.sh` installs or updates the server and preserves existing settings when run again. Tailscale setup may require `sudo`. On the phone, allow installation from the computer; USB debugging must be enabled for `adb`.
@@ -34,12 +36,12 @@ Use these separate commands when you do not want to run `install.sh`. Then build
 ```console
 python3 -m venv .venv
 .venv/bin/pip install .
-.venv/bin/python -m homebotmanager init --bots-dir /absolute/path/to/bots
-.venv/bin/python -m homebotmanager check --config ~/.config/homebotmanager/homebotmanager.toml
-.venv/bin/python -m homebotmanager service --config ~/.config/homebotmanager/homebotmanager.toml
+.venv/bin/python -m roost init --bots-dir /absolute/path/to/bots
+.venv/bin/python -m roost check --config ~/.config/roost/roost.toml
+.venv/bin/python -m roost service --config ~/.config/roost/roost.toml
 systemctl --user daemon-reload
-systemctl --user enable --now homebotmanager
-systemctl --user restart homebotmanager
+systemctl --user enable --now roost
+systemctl --user restart roost
 tailscale serve --bg --tcp 8650 tcp://127.0.0.1:8650
 ```
 
@@ -56,7 +58,7 @@ The server listens only on `127.0.0.1:8650`. Enter `http://<pc-name>.<tailnet>.t
 
 ## Server configuration
 
-To use the full example, copy `homebotmanager/settings.example.toml` to `~/.config/homebotmanager/homebotmanager.toml` outside the repository and replace the placeholder directories with absolute paths. The `init` command creates a configuration automatically. Except for `init`, PC commands require `--config`; the server has no default configuration path.
+To use the full example, copy `roost/settings.example.toml` to `~/.config/roost/roost.toml` outside the repository and replace the placeholder directories with absolute paths. The `init` command creates a configuration automatically. Except for `init`, PC commands require `--config`; the server has no default configuration path.
 
 Missing required fields, invalid values or types, missing files, and relative paths are rejected with a configuration error.
 
@@ -151,25 +153,27 @@ The referenced plan is stored in `<bots_dir>/bot-planner/plans/`, and its name m
 **Purpose:** second description
 ```
 
-Create `<bots_dir>/planner-dispatch.hold` to hold the dispatcher queue. Its existence is reported as `queue_held` in `/v1/status` when approvals are enabled; `/v1/status` also reports `group_running`. Use `.venv/bin/python -m homebotmanager decision <id> --config ~/.config/homebotmanager/homebotmanager.toml` to read a verified saved decision. The first valid decision counts, and the command never starts an order.
+Create `<bots_dir>/planner-dispatch.hold` to hold the dispatcher queue. Its existence is reported as `queue_held` in `/v1/status` when approvals are enabled; `/v1/status` also reports `group_running`. Use `.venv/bin/python -m roost decision <id> --config ~/.config/roost/roost.toml` to read a verified saved decision. The first valid decision counts, and the command never starts an order.
 
 ## Running the server
 
-For a foreground server, run `.venv/bin/python -m homebotmanager serve --config ~/.config/homebotmanager/homebotmanager.toml`.
+For a foreground server, run `.venv/bin/python -m roost serve --config ~/.config/roost/roost.toml`.
 
 ## Building and installing the Android app
 
 Install JDK 21 and Android SDK 37 and set `ANDROID_HOME` to the Android SDK directory. The Quick start Gradle command builds the debug APK; `adb install -r android/app/build/outputs/apk/debug/app-debug.apk` installs the APK. Updates require the same signing key. Keep the debug key from `~/.android/debug.keystore` and never publish it.
 
+The app lets you choose English or Polish. To add another language, create `res/values-<code>/strings.xml` and add one entry to `LANGUAGE_OPTIONS`.
+
 ## Pairing a phone
 
-Run `.venv/bin/python -m homebotmanager pair --config ~/.config/homebotmanager/homebotmanager.toml` to create a one-time code, then enter the PC address and code in the app. The app sends `POST /v1/pair` with `code`, `name`, `device_key`, and `approval_key`. The server stores two distinct public P-256 keys and returns `device_id`.
+Run `.venv/bin/python -m roost pair --config ~/.config/roost/roost.toml` to create a one-time code, then enter the PC address and code in the app. The app sends `POST /v1/pair` with `code`, `name`, `device_key`, and `approval_key`. The server stores two distinct public P-256 keys and returns `device_id`.
 
 The code is valid for five minutes and one use. Five failed attempts invalidate it. Private keys never leave Android Keystore.
 
 ## Revoking a phone
 
-Use Unpair phone in Status or run `.venv/bin/python -m homebotmanager revoke <id> --config ~/.config/homebotmanager/homebotmanager.toml` to disconnect a phone. Revocation removes its registration, nonces, and saved conversations.
+Use Unpair phone in Status or run `.venv/bin/python -m roost revoke <id> --config ~/.config/roost/roost.toml` to disconnect a phone. Revocation removes its registration, nonces, and saved conversations.
 
 ## HTTP endpoints
 
@@ -189,7 +193,7 @@ Use Unpair phone in Status or run `.venv/bin/python -m homebotmanager revoke <id
 | `POST` | `/v1/files/{file_id}` | Upload one raw file chunk at the required offset query parameter. |
 
 Files are at most 20 MiB, are sent in chunks, and unused files disappear after 24 hours.
-`POST /v1/chat/{bot}` accepts `files`, a list of up to 5 objects with `id`, `name` and `size`. The server moves each file to `<bots_dir>/<bot>/cache/homebotmanager/` and appends its path to the message. The file disappears after 30 days. The server and bots must run as the same user ID so the bot can read it. `/v1/status` returns `photos`.
+`POST /v1/chat/{bot}` accepts `files`, a list of up to 5 objects with `id`, `name` and `size`. The server moves each file to `<bots_dir>/<bot>/cache/roost/` and appends its path to the message. The file disappears after 30 days. The server and bots must run as the same user ID so the bot can read it. `/v1/status` returns `photos`.
 `/v1/notices` accepts `seen` (`null` or an object with bounded `chats` and `orders` maps) and `wait` (0-110 seconds, default 0). It returns the next `seen` cursor and notices of five kinds: `reply`, `reply_failed`, `order_waiting`, `order_finished`, and `order_lost`.
 
 `/v1/usage` also returns `plug` for the whole-computer power measurement. When another program on the PC writes the latest reading from a plug to `<state_dir>/plug.json`, the response includes that power. The UTF-8 JSON file has the form `{"watts": 183.4, "time": 1798286400}`, where `time` is epoch seconds. A reading older than 60 seconds or more than 60 seconds in the future returns `{"watts": null}`; a missing or invalid file returns `plug: null`.
@@ -199,7 +203,7 @@ Files are at most 20 MiB, are sent in chunks, and unused files disappear after 2
 ## Security details
 
 - Every request except `POST /v1/pair` requires a signature. The `device` key authorizes ordinary requests; the `approval` key authorizes model switches and decisions. Using `approval` requires a fingerprint or screen lock.
-- The signature covers the method, raw path and query, timestamp, nonce, and SHA-256 of the body. Headers are `X-HomeBotManager-Device`, `X-HomeBotManager-Key`, `X-HomeBotManager-Time`, `X-HomeBotManager-Nonce`, and `X-HomeBotManager-Signature`. Timestamps outside 60 seconds and reused nonces are rejected.
+- The signature covers the method, raw path and query, timestamp, nonce, and SHA-256 of the body. Headers are `X-Roost-Device`, `X-Roost-Key`, `X-Roost-Time`, `X-Roost-Nonce`, and `X-Roost-Signature`. Timestamps outside 60 seconds and reused nonces are rejected.
 - Request bodies are limited to 1 MiB. FastAPI documentation routes `/docs`, `/redoc`, and `/openapi.json` are disabled.
 - Replies to messages sent from the app are also sent to Telegram through the bot account. Undelivered replies wait on disk for at most 24 hours in a file with permissions 0600.
 - State directories use mode 0700 and state files mode 0600. Audit events contain no message content, signatures, keys, or pairing codes.
@@ -211,4 +215,4 @@ See [SECURITY.md](SECURITY.md) for private reporting through GitHub.
 
 ## License
 
-HomeBotManager is available under the MIT License. See [LICENSE.md](LICENSE.md).
+Roost is available under the MIT License. See [LICENSE.md](LICENSE.md).

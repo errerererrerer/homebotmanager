@@ -19,11 +19,11 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from homebotmanager.app import create_app
-from homebotmanager.approvals import ApprovalGroup, ApprovalOrder
-from homebotmanager.config import Settings
-from homebotmanager.decisions import DecisionRequest, decision_record, save_decision
-from homebotmanager.security import (
+from roost.app import create_app
+from roost.approvals import ApprovalGroup, ApprovalOrder
+from roost.config import Settings
+from roost.decisions import DecisionRequest, decision_record, save_decision
+from roost.security import (
     DEVICE_HEADER,
     KEY_HEADER,
     NONCE_HEADER,
@@ -32,7 +32,7 @@ from homebotmanager.security import (
     canonical_request,
     verify_signature,
 )
-from homebotmanager.store import Phone, save_phone
+from roost.store import Phone, save_phone
 
 ORDER_ID = "12345678-123456"
 
@@ -78,9 +78,9 @@ def test_decision_record_preserves_the_signed_raw_request() -> None:
         "raw_path": f"/v1/approvals/{ORDER_ID}".encode("ascii"),
         "query_string": b"source=phone",
         "headers": [
-            (b"x-homebotmanager-time", b"1700000000"),
-            (b"x-homebotmanager-nonce", b"decision-nonce-0001"),
-            (b"x-homebotmanager-signature", b"signed-value"),
+            (b"x-roost-time", b"1700000000"),
+            (b"x-roost-nonce", b"decision-nonce-0001"),
+            (b"x-roost-signature", b"signed-value"),
         ],
     }
     request = Request(scope)
@@ -161,7 +161,7 @@ def _post_decision(
         SIGNATURE_HEADER: "signed-value",
         "Content-Type": "application/json",
     }
-    auth_context = patch("homebotmanager.app.verify_request") if isolate_auth else nullcontext()
+    auth_context = patch("roost.app.verify_request") if isolate_auth else nullcontext()
     with auth_context, TestClient(app) as client:
         return client.post(f"/v1/approvals/{order_id}", content=body, headers=headers)
 
@@ -174,7 +174,7 @@ def test_post_decision_saves_the_complete_record(tmp_path: Path, decision: str) 
     payload = _decision_payload(decision)
     body = json.dumps(payload).encode("utf-8")
 
-    with patch("homebotmanager.decisions.time.time", return_value=1700000001):
+    with patch("roost.decisions.time.time", return_value=1700000001):
         response = _post_decision(app, payload)
 
     assert (response.status_code, response.json()) == (200, {"status": "ok"})
@@ -270,7 +270,7 @@ def test_post_decision_write_error_cleans_up_and_allows_retry(tmp_path: Path) ->
     _write_decision_order(tmp_path)
     app, settings = _decision_app(tmp_path)
 
-    with patch("homebotmanager.decisions.os.link", side_effect=OSError("disk failure")):
+    with patch("roost.decisions.os.link", side_effect=OSError("disk failure")):
         failed = _post_decision(app, _decision_payload())
 
     assert (failed.status_code, failed.json()) == (500, {"detail": "internal error"})
@@ -297,7 +297,7 @@ def test_concurrent_decisions_have_one_winner(tmp_path: Path, decisions: tuple[s
         barrier.wait(timeout=2)
         return _post_decision(app, payloads[index], ORDER_ID, f"decision-nonce-{index:04d}", False)
 
-    with patch("homebotmanager.app.verify_request"), ThreadPoolExecutor(max_workers=2) as executor:
+    with patch("roost.app.verify_request"), ThreadPoolExecutor(max_workers=2) as executor:
         futures = [executor.submit(post, index) for index in range(2)]
         responses = [future.result(timeout=2) for future in futures]
 

@@ -14,12 +14,12 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi.testclient import TestClient
 
-from homebotmanager.__main__ import main
-from homebotmanager.app import create_app
-from homebotmanager.bot_client import BotReply
-from homebotmanager.config import Settings
-from homebotmanager.relay import TelegramRelay
-from homebotmanager.security import (
+from roost.__main__ import main
+from roost.app import create_app
+from roost.bot_client import BotReply
+from roost.config import Settings
+from roost.relay import TelegramRelay
+from roost.security import (
     DEVICE_HEADER,
     KEY_HEADER,
     NONCE_HEADER,
@@ -27,7 +27,7 @@ from homebotmanager.security import (
     TIME_HEADER,
     canonical_request,
 )
-from homebotmanager.store import Phone, save_phone
+from roost.store import Phone, save_phone
 
 
 @pytest.fixture(name="settings")
@@ -82,7 +82,7 @@ def test_documentation_routes_are_disabled_with_replaced_authentication(settings
     """Disabled documentation routes remain 404 when authentication is replaced."""
     app = create_app(settings)
 
-    with TestClient(app) as client, patch("homebotmanager.app.verify_request") as verify_mock:
+    with TestClient(app) as client, patch("roost.app.verify_request") as verify_mock:
         assert client.get(path).status_code == 404
         verify_mock.assert_called_once()
 
@@ -100,15 +100,13 @@ def _write_config(path: Path, host: str = "127.0.0.1") -> None:
 
 def test_serve_uses_configured_address(tmp_path: Path) -> None:
     """The serve command starts the relay before uvicorn at the configured address."""
-    config = tmp_path / "homebotmanager.toml"
+    config = tmp_path / "roost.toml"
     _write_config(config)
     events: list[str] = []
 
     with (
-        patch("homebotmanager.app.TelegramRelay.start", side_effect=lambda: events.append("relay")) as start_mock,
-        patch(
-            "homebotmanager.app.uvicorn.run", side_effect=lambda *args, **kwargs: events.append("server")
-        ) as run_mock,
+        patch("roost.app.TelegramRelay.start", side_effect=lambda: events.append("relay")) as start_mock,
+        patch("roost.app.uvicorn.run", side_effect=lambda *args, **kwargs: events.append("server")) as run_mock,
     ):
         result = main(["serve", "--config", str(config)])
 
@@ -127,7 +125,7 @@ def test_serve_uses_configured_address(tmp_path: Path) -> None:
 
 def test_invalid_settings_exit_with_code_two(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Invalid settings produce status 2 and an error without a traceback."""
-    config = tmp_path / "homebotmanager.toml"
+    config = tmp_path / "roost.toml"
     _write_config(config, host="0.0.0.0")
 
     result = main(["serve", "--config", str(config)])
@@ -139,7 +137,7 @@ def test_invalid_settings_exit_with_code_two(tmp_path: Path, capsys: pytest.Capt
     assert captured.out == ""
 
     completed = subprocess.run(
-        [sys.executable, "-m", "homebotmanager", "serve", "--config", str(config)],
+        [sys.executable, "-m", "roost", "serve", "--config", str(config)],
         cwd=Path(__file__).resolve().parents[1],
         capture_output=True,
         text=True,
@@ -154,7 +152,7 @@ def test_invalid_settings_exit_with_code_two(tmp_path: Path, capsys: pytest.Capt
 
 def test_create_app_creates_a_lazy_relay_without_starting_its_thread(settings: Settings) -> None:
     """Application construction stores a relay but does not start or create its queue."""
-    with patch("homebotmanager.app.TelegramRelay.start") as start_mock:
+    with patch("roost.app.TelegramRelay.start") as start_mock:
         app = create_app(settings)
 
     start_mock.assert_not_called()
@@ -171,7 +169,7 @@ def test_signed_chat_reply_is_returned_and_queued_once(settings: Settings) -> No
     payload = {"message": "question"}
     body = json.dumps(payload).encode("utf-8")
 
-    with patch("homebotmanager.app.ask_bot", new=ask):
+    with patch("roost.app.ask_bot", new=ask):
         app = create_app(settings)
         with TestClient(app) as client:
             post = client.post(

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
-from homebotmanager.store import Phone, PairingState, load_pairing_state, load_phone, pair_phone, save_pairing_state
+from roost.store import Phone, PairingState, load_pairing_state, load_phone, pair_phone, save_pairing_state
 
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "signing_vectors.json"
 
@@ -122,7 +122,7 @@ def test_pair_phone_rejects_pairing_removed_before_consumption(tmp_path: Path, p
         (tmp_path / "pairing.json").unlink()
         return True
 
-    with patch("homebotmanager.store.hmac.compare_digest", side_effect=remove_pairing_code):
+    with patch("roost.store.hmac.compare_digest", side_effect=remove_pairing_code):
         assert pair_phone(tmp_path, code_hash, phone, 200) is False
 
     assert load_phone(tmp_path, "phone-123") is None
@@ -149,7 +149,7 @@ def test_pair_phone_phone_write_failure_consumes_code_without_rollback(tmp_path:
     save_pairing_state(tmp_path, PairingState(code_hash=code_hash, created_at=100, failures=0))
 
     with (
-        patch("homebotmanager.store._atomic_write_json", side_effect=OSError("phone write failed")),
+        patch("roost.store._atomic_write_json", side_effect=OSError("phone write failed")),
         pytest.raises(OSError, match="phone write failed"),
     ):
         pair_phone(tmp_path, code_hash, phone, 200)

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from homebotmanager.tokens import TokenUsage, all_tokens, bot_tokens, day_start
+from roost.tokens import TokenUsage, all_tokens, bot_tokens, day_start
 
 _Session = tuple[float, int | None, int | None, int | None]
 

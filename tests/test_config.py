@@ -4,14 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from homebotmanager import config
-from homebotmanager.config import DEFAULT_BOTS, BotConfig, ModelConfig, Settings, load_settings
+from roost import config
+from roost.config import DEFAULT_BOTS, BotConfig, ModelConfig, Settings, load_settings
 
 
 @pytest.fixture(name="config_path")
 def config_path_fixture(tmp_path: Path) -> Path:
     """Create a valid configuration file in a temporary directory."""
-    path = tmp_path / "homebotmanager.toml"
+    path = tmp_path / "roost.toml"
     path.write_text(
         f'host = "127.0.0.1"\n'
         "port = 8650\n"

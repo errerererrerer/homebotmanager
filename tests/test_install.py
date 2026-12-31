@@ -38,18 +38,18 @@ FAKE_VENV_PYTHON = """#!/bin/sh
 if [ "$1" = "-m" ] && [ "$2" = "pip" ]; then
     exit 0
 fi
-if [ "$1" = "-m" ] && [ "$2" = "homebotmanager" ]; then
+if [ "$1" = "-m" ] && [ "$2" = "roost" ]; then
     case "$3" in
         init)
             if [ "$FAKE_INIT_STATUS" -ne 0 ]; then
                 exit "$FAKE_INIT_STATUS"
             fi
-            mkdir -p "$HOME/.config/homebotmanager"
-            printf 'port = 8650\\n' > "$HOME/.config/homebotmanager/homebotmanager.toml"
+            mkdir -p "$HOME/.config/roost"
+            printf 'port = 8650\\n' > "$HOME/.config/roost/roost.toml"
             ;;
         service)
             mkdir -p "$HOME/.config/systemd/user"
-            printf '[Unit]\\n' > "$HOME/.config/systemd/user/homebotmanager.service"
+            printf '[Unit]\\n' > "$HOME/.config/systemd/user/roost.service"
             ;;
         check)
             ;;
@@ -60,8 +60,8 @@ exit 0
 
 PIP_COMMAND = "venv-python|-m|pip|install|--quiet|--disable-pip-version-check|--upgrade|."
 DAEMON_COMMAND = "systemctl|--user|daemon-reload"
-ENABLE_COMMAND = "systemctl|--user|enable|--quiet|homebotmanager"
-RESTART_COMMAND = "systemctl|--user|restart|homebotmanager"
+ENABLE_COMMAND = "systemctl|--user|enable|--quiet|roost"
+RESTART_COMMAND = "systemctl|--user|restart|roost"
 TAILSCALE_COMMAND = "tailscale|serve|--bg|--tcp|8650|tcp://127.0.0.1:8650"
 
 
@@ -145,7 +145,7 @@ def _commands(log: Path) -> list[str]:
     """Return installation commands, excluding version and venv setup."""
     prefixes = (
         "venv-python|-m|pip|",
-        "venv-python|-m|homebotmanager|",
+        "venv-python|-m|roost|",
         "systemctl|",
         "tailscale|",
     )
@@ -161,21 +161,21 @@ def test_first_install_runs_commands_in_order(tmp_path: Path) -> None:
     """A first run initializes settings and starts the service in order."""
     harness = _make_harness(tmp_path)
     bots_dir = harness.script.parent / "bots with space"
-    config = harness.home / ".config" / "homebotmanager" / "homebotmanager.toml"
-    unit = harness.home / ".config" / "systemd" / "user" / "homebotmanager.service"
+    config = harness.home / ".config" / "roost" / "roost.toml"
+    unit = harness.home / ".config" / "systemd" / "user" / "roost.service"
 
     result = _run_install(harness, bots_dir)
 
     assert result.returncode == 0
     assert _commands(harness.log) == [
         PIP_COMMAND,
-        f"venv-python|-m|homebotmanager|init|--bots-dir|{bots_dir}",
-        f"venv-python|-m|homebotmanager|service|--config|{config}",
+        f"venv-python|-m|roost|init|--bots-dir|{bots_dir}",
+        f"venv-python|-m|roost|service|--config|{config}",
         DAEMON_COMMAND,
         ENABLE_COMMAND,
         RESTART_COMMAND,
         TAILSCALE_COMMAND,
-        f"venv-python|-m|homebotmanager|check|--config|{config}",
+        f"venv-python|-m|roost|check|--config|{config}",
     ]
     assert config.read_text(encoding="utf-8") == "port = 8650\n"
     assert unit.read_text(encoding="utf-8") == "[Unit]\n"
@@ -185,7 +185,7 @@ def test_second_install_preserves_settings_and_skips_initialization(tmp_path: Pa
     """A second run updates the service without replacing saved settings."""
     harness = _make_harness(tmp_path)
     bots_dir = harness.script.parent / "bots with space"
-    config = harness.home / ".config" / "homebotmanager" / "homebotmanager.toml"
+    config = harness.home / ".config" / "roost" / "roost.toml"
     first = _run_install(harness, bots_dir)
     assert first.returncode == 0
     config.write_text("port = 8650\n# preserved\n", encoding="utf-8")
@@ -200,7 +200,7 @@ def test_second_install_preserves_settings_and_skips_initialization(tmp_path: Pa
         ENABLE_COMMAND,
         RESTART_COMMAND,
         TAILSCALE_COMMAND,
-        f"venv-python|-m|homebotmanager|check|--config|{config}",
+        f"venv-python|-m|roost|check|--config|{config}",
     ]
     assert config.read_text(encoding="utf-8") == "port = 8650\n# preserved\n"
 
@@ -216,7 +216,7 @@ def test_init_failure_stops_before_systemctl(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert _commands(harness.log) == [
         PIP_COMMAND,
-        f"venv-python|-m|homebotmanager|init|--bots-dir|{bots_dir}",
+        f"venv-python|-m|roost|init|--bots-dir|{bots_dir}",
     ]
 
 
@@ -239,7 +239,7 @@ def test_tailscale_failure_prints_sudo_command_and_continues(tmp_path: Path) -> 
     """Tailscale failure leaves a sudo instruction and does not stop installation."""
     harness = _make_harness(tmp_path)
     bots_dir = harness.script.parent / "bots with space"
-    config = harness.home / ".config" / "homebotmanager" / "homebotmanager.toml"
+    config = harness.home / ".config" / "roost" / "roost.toml"
     harness.env["FAKE_TAILSCALE_STATUS"] = "1"
 
     result = _run_install(harness, bots_dir)
@@ -250,11 +250,11 @@ def test_tailscale_failure_prints_sudo_command_and_continues(tmp_path: Path) -> 
     ) in result.stdout
     assert _commands(harness.log) == [
         PIP_COMMAND,
-        f"venv-python|-m|homebotmanager|init|--bots-dir|{bots_dir}",
-        f"venv-python|-m|homebotmanager|service|--config|{config}",
+        f"venv-python|-m|roost|init|--bots-dir|{bots_dir}",
+        f"venv-python|-m|roost|service|--config|{config}",
         DAEMON_COMMAND,
         ENABLE_COMMAND,
         RESTART_COMMAND,
         TAILSCALE_COMMAND,
-        f"venv-python|-m|homebotmanager|check|--config|{config}",
+        f"venv-python|-m|roost|check|--config|{config}",
     ]

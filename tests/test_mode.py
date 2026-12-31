@@ -19,12 +19,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from homebotmanager.app import create_app
-from homebotmanager.config import BotConfig, ModelConfig, Settings
-from homebotmanager.jobs import JobManager
-from homebotmanager.mode import ModeSwitcher, mode_command
-from homebotmanager.status import CommandRunner
-from homebotmanager.security import (
+from roost.app import create_app
+from roost.config import BotConfig, ModelConfig, Settings
+from roost.jobs import JobManager
+from roost.mode import ModeSwitcher, mode_command
+from roost.status import CommandRunner
+from roost.security import (
     DEVICE_HEADER,
     KEY_HEADER,
     NONCE_HEADER,
@@ -32,7 +32,7 @@ from homebotmanager.security import (
     TIME_HEADER,
     canonical_request,
 )
-from homebotmanager.store import Phone, save_phone
+from roost.store import Phone, save_phone
 
 ModePrivateKey = ec.EllipticCurvePrivateKey
 
@@ -126,7 +126,7 @@ def _mode_app(tmp_path: Path, runner: Mock, models: tuple[ModelConfig, ...]) -> 
         bots=_BOTS,
         models=models,
     )
-    with patch("homebotmanager.app.subprocess.run", new=runner):
+    with patch("roost.app.subprocess.run", new=runner):
         return create_app(settings)
 
 
@@ -168,13 +168,13 @@ def _post_mode_request(app: FastAPI, payload: dict[str, str] | bytes, device_id:
 
 def _post_mode(app: FastAPI, payload: dict[str, str] | bytes, device_id: str = "phone") -> Response:
     """Post one mode payload through authentication with a test device header."""
-    with patch("homebotmanager.app.verify_request"):
+    with patch("roost.app.verify_request"):
         return _post_mode_request(app, payload, device_id)
 
 
 def _get_mode(app: FastAPI, job_id: str, device_id: str = "phone") -> Response:
     """Get one mode job through authentication with a test device header."""
-    with patch("homebotmanager.app.verify_request"), TestClient(app) as client:
+    with patch("roost.app.verify_request"), TestClient(app) as client:
         return client.get(f"/v1/mode/{job_id}", headers={DEVICE_HEADER: device_id})
 
 
@@ -357,7 +357,7 @@ def test_mode_open_error_is_generic_and_allows_a_retry(tmp_path: Path) -> None:
     runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=0))
     app = _mode_app(tmp_path, runner, _MODE_MODELS)
 
-    with patch("homebotmanager.mode.os.open", side_effect=OSError("private disk detail")):
+    with patch("roost.mode.os.open", side_effect=OSError("private disk detail")):
         response = _post_mode(app, {"mode": "first"})
 
     assert (response.status_code, response.json()) == (500, {"detail": "internal error"})
@@ -373,7 +373,7 @@ def test_concurrent_mode_posts_have_one_202_and_one_409(tmp_path: Path) -> None:
     """A blocked script makes the second concurrent switch fail with 409."""
     runner, started, release = _blocked_mode_runner()
     app = _mode_app(tmp_path, runner, _MODE_MODELS)
-    with patch("homebotmanager.app.verify_request"), ThreadPoolExecutor(max_workers=1) as executor:
+    with patch("roost.app.verify_request"), ThreadPoolExecutor(max_workers=1) as executor:
         first_future = executor.submit(_post_mode_request, app, {"mode": "first"})
         try:
             assert started.wait(timeout=2) is True
@@ -395,7 +395,7 @@ def test_failed_submit_closes_output_and_allows_a_retry(tmp_path: Path) -> None:
     output = Mock()
 
     with (
-        patch("homebotmanager.mode._open_output", return_value=output),
+        patch("roost.mode._open_output", return_value=output),
         patch.object(jobs, "submit", side_effect=RuntimeError("start failed")),
         pytest.raises(RuntimeError, match="start failed"),
     ):
@@ -454,7 +454,7 @@ def test_switcher_runs_custom_command_without_changes(tmp_path: Path) -> None:
 def test_unknown_configured_mode_has_generic_422_without_side_effects(tmp_path: Path) -> None:
     """An unknown id is rejected before audit or command execution, including an empty list."""
     runner = Mock()
-    with patch("homebotmanager.app.write_audit") as audit:
+    with patch("roost.app.write_audit") as audit:
         app = _mode_app(tmp_path, runner, models=())
 
     response = _post_mode(app, {"mode": "first"})

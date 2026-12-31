@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from homebotmanager.model_speed import read_model_speed
+from roost.model_speed import read_model_speed
 
 _URL = "http://127.0.0.1:8090"
 _NULL_SPEED = {"state": None, "output_per_s": None, "input_per_s": None}
@@ -316,7 +316,7 @@ def test_direct_speed_survives_a_failed_fallback_read() -> None:
 def test_default_opener_disables_proxy_and_redirects() -> None:
     """The default model request uses the same safe transport as bot requests."""
     response = FakeResponse(_payload({"id": "0", "is_processing": False}))
-    with patch("homebotmanager.bot_client.urllib.request.build_opener") as build:
+    with patch("roost.bot_client.urllib.request.build_opener") as build:
         build.return_value.open = Mock(return_value=response)
         result = read_model_speed(_URL, Mock(), Mock())
 

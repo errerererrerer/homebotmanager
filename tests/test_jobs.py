@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from homebotmanager.jobs import Job, JobFailure, JobManager
+from roost.jobs import Job, JobFailure, JobManager
 
 
 def _wait_for_job(manager: JobManager, device_id: str, job_id: str, status: str) -> Job:
@@ -66,7 +66,7 @@ def test_ordinary_exception_is_sanitized_and_logged_by_type_only(
         """Raise an ordinary exception containing private text."""
         raise RuntimeError(secret)
 
-    with caplog.at_level(logging.ERROR, logger="homebotmanager.jobs"):
+    with caplog.at_level(logging.ERROR, logger="roost.jobs"):
         job_id = manager.submit("phone", worker)
         job = _wait_for_job(manager, "phone", job_id, "failed")
 
@@ -105,7 +105,7 @@ def test_submit_exposes_waiting_job_and_daemon_thread(monkeypatch: pytest.Monkey
     manager = JobManager()
     thread = Mock()
     thread_factory = Mock(return_value=thread)
-    monkeypatch.setattr("homebotmanager.jobs.threading.Thread", thread_factory)
+    monkeypatch.setattr("roost.jobs.threading.Thread", thread_factory)
 
     job_id = manager.submit("phone", lambda: {})
 
@@ -122,7 +122,7 @@ def test_submit_removes_waiting_job_when_thread_start_fails(
     thread = Mock()
     thread.start.side_effect = RuntimeError("start failed")
     thread_factory = Mock(return_value=thread)
-    monkeypatch.setattr("homebotmanager.jobs.threading.Thread", thread_factory)
+    monkeypatch.setattr("roost.jobs.threading.Thread", thread_factory)
 
     with pytest.raises(RuntimeError, match="start failed"):
         manager.submit("phone", lambda: {})

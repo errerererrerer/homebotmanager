@@ -5,10 +5,10 @@ from pathlib import Path
 import re
 import tomllib
 
-from homebotmanager.config import BotConfig, ModelConfig, Settings, load_settings
+from roost.config import BotConfig, ModelConfig, Settings, load_settings
 
 ROOT = Path(__file__).resolve().parent.parent
-EXAMPLE_PATH = ROOT / "homebotmanager" / "settings.example.toml"
+EXAMPLE_PATH = ROOT / "roost" / "settings.example.toml"
 EXPECTED_EXAMPLE = """# Required server and directory settings.
 host = "127.0.0.1"
 port = 8650
@@ -61,14 +61,14 @@ EXPECTED_ENDPOINTS = {
     "/v1/notices",
 }
 REQUIRED_SNIPPETS = (
-    "python -m homebotmanager serve",
-    "python -m homebotmanager pair",
-    "python -m homebotmanager revoke <id>",
-    ".venv/bin/python -m homebotmanager init --bots-dir",
-    ".venv/bin/python -m homebotmanager check",
-    ".venv/bin/python -m homebotmanager service",
+    "python -m roost serve",
+    "python -m roost pair",
+    "python -m roost revoke <id>",
+    ".venv/bin/python -m roost init --bots-dir",
+    ".venv/bin/python -m roost check",
+    ".venv/bin/python -m roost service",
     "systemctl --user daemon-reload",
-    "systemctl --user enable --now homebotmanager",
+    "systemctl --user enable --now roost",
     "loginctl enable-linger",
     "tailscale serve --bg --tcp 8650 tcp://127.0.0.1:8650",
     "adb install",
@@ -81,8 +81,8 @@ REQUIRED_SNIPPETS = (
     "/openapi.json",
     "device_key",
     "approval_key",
-    "X-HomeBotManager-Signature",
-    "X-HomeBotManager-Nonce",
+    "X-Roost-Signature",
+    "X-Roost-Nonce",
     "API_SERVER_ENABLED",
     "API_SERVER_KEY",
     "API_SERVER_PORT",
@@ -103,12 +103,12 @@ REQUIRED_SNIPPETS = (
     "LICENSE.md",
 )
 QUICK_START_COMMANDS = (
-    "git clone https://github.com/errerererrerer/homebotmanager.git",
-    "cd homebotmanager",
+    "git clone https://github.com/errerererrerer/roost.git",
+    "cd roost",
     "./install.sh /absolute/path/to/bots",
     "(cd android && ./gradlew assembleDebug)",
     "adb install -r android/app/build/outputs/apk/debug/app-debug.apk",
-    ".venv/bin/python -m homebotmanager pair --config ~/.config/homebotmanager/homebotmanager.toml",
+    ".venv/bin/python -m roost pair --config ~/.config/roost/roost.toml",
 )
 NESTED_SETTING_SNIPPETS = (
     "`[[bots]].name`",
@@ -253,9 +253,9 @@ def test_readme_required_content() -> None:
 def test_readme_config_path_is_explicit_and_safe() -> None:
     """Both READMEs require --config and never use the obsolete tmp path."""
     for text in _read_documents():
-        assert "~/.config/homebotmanager/homebotmanager.toml" in text
+        assert "~/.config/roost/roost.toml" in text
         assert "--config" in text
-        assert "/tmp/homebotmanager.toml" not in text
+        assert "/tmp/roost.toml" not in text
 
 
 def test_readme_quick_start_order() -> None:

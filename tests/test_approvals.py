@@ -15,11 +15,11 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from homebotmanager.app import create_app
-from homebotmanager.approvals import ApprovalGroup, ApprovalOrder, ApprovalReader, create_router
-from homebotmanager.approvals import _parse_plan, _read_file
-from homebotmanager.config import Settings
-from homebotmanager.security import (
+from roost.app import create_app
+from roost.approvals import ApprovalGroup, ApprovalOrder, ApprovalReader, create_router
+from roost.approvals import _parse_plan, _read_file
+from roost.config import Settings
+from roost.security import (
     DEVICE_HEADER,
     KEY_HEADER,
     NONCE_HEADER,
@@ -27,7 +27,7 @@ from homebotmanager.security import (
     TIME_HEADER,
     canonical_request,
 )
-from homebotmanager.store import Phone, save_phone
+from roost.store import Phone, save_phone
 
 ORDER_ID = "12345678-123456"
 PLAN_NAME = "plan-test.md"
@@ -72,7 +72,7 @@ def _expected_order() -> ApprovalOrder:
 
 def _assert_rejected(reader: ApprovalReader, caplog: pytest.LogCaptureFixture, message: str) -> None:
     """Check that an order is absent and its warning is logged."""
-    with caplog.at_level(logging.WARNING, logger="homebotmanager.approvals"):
+    with caplog.at_level(logging.WARNING, logger="roost.approvals"):
         assert reader.get(ORDER_ID) is None
         assert not reader.list()
     assert message in caplog.text
@@ -291,7 +291,7 @@ def test_unsafe_files_are_skipped_without_hanging(
         path.write_text("plain text\n", encoding="utf-8")
     reader = ApprovalReader(tmp_path / "bots")
 
-    with caplog.at_level(logging.WARNING, logger="homebotmanager.approvals"):
+    with caplog.at_level(logging.WARNING, logger="roost.approvals"):
         order = reader.get(ORDER_ID)
         listed = reader.list()
 
@@ -308,7 +308,7 @@ def test_missing_queue_and_invalid_id_are_safe(tmp_path: Path, caplog: pytest.Lo
     queue, _ = _write_order(tmp_path)
     (queue / "bad.json").write_text("{}", encoding="utf-8")
 
-    with caplog.at_level(logging.WARNING, logger="homebotmanager.approvals"):
+    with caplog.at_level(logging.WARNING, logger="roost.approvals"):
         listed = ApprovalReader(tmp_path / "bots").list()
 
     assert listed == [_expected_order()]

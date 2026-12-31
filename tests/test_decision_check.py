@@ -16,11 +16,11 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi.testclient import TestClient
 
-from homebotmanager.app import create_app
-from homebotmanager.config import Settings
-from homebotmanager.__main__ import main
-from homebotmanager.decision_check import InvalidDecision, load_verified_decision
-from homebotmanager.security import (
+from roost.app import create_app
+from roost.config import Settings
+from roost.__main__ import main
+from roost.decision_check import InvalidDecision, load_verified_decision
+from roost.security import (
     DEVICE_HEADER,
     KEY_HEADER,
     NONCE_HEADER,
@@ -28,7 +28,7 @@ from homebotmanager.security import (
     TIME_HEADER,
     canonical_request,
 )
-from homebotmanager.store import Phone, delete_phone, save_phone
+from roost.store import Phone, delete_phone, save_phone
 
 ORDER_ID = "12345678-123456"
 OTHER_ORDER_ID = "99999999-999999"
@@ -58,7 +58,7 @@ def _public_key(private_key: ec.EllipticCurvePrivateKey) -> str:
 
 def _write_config(tmp_path: Path) -> Path:
     """Write an absolute configuration for the real module command."""
-    config = tmp_path / "homebotmanager.toml"
+    config = tmp_path / "roost.toml"
     config.write_text(
         'host = "127.0.0.1"\nport = 8650\n'
         f"bots_dir = \"{tmp_path / 'bots'}\"\n"
@@ -101,7 +101,7 @@ def _decision_case(
         SIGNATURE_HEADER: base64.b64encode(signature).decode("ascii"),
         "Content-Type": "application/json",
     }
-    with patch("homebotmanager.decisions.time.time", return_value=timestamp + 1), TestClient(app) as client:
+    with patch("roost.decisions.time.time", return_value=timestamp + 1), TestClient(app) as client:
         response = client.post(f"/v1/approvals/{ORDER_ID}", content=body, headers=headers)
     assert response.status_code == 200
     record = cast(
@@ -119,7 +119,7 @@ def _write_record(state_dir: Path, record: dict[str, object], order_id: str = OR
 
 def _run_decision(config: Path, order_id: str = ORDER_ID) -> subprocess.CompletedProcess[str]:
     """Run the actual module entry point with an isolated configuration."""
-    command = [sys.executable, "-m", "homebotmanager", "decision", order_id, "--config", str(config)]
+    command = [sys.executable, "-m", "roost", "decision", order_id, "--config", str(config)]
     return subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False, timeout=10)
 
 

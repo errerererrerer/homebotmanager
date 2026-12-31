@@ -7,10 +7,10 @@ from unittest.mock import Mock, call, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from homebotmanager.app import create_app
-from homebotmanager.config import BotConfig, Settings
-from homebotmanager.tokens import TokenUsage
-from homebotmanager.usage import UsageDependencies, collect_usage, create_router
+from roost.app import create_app
+from roost.config import BotConfig, Settings
+from roost.tokens import TokenUsage
+from roost.usage import UsageDependencies, collect_usage, create_router
 
 _BOTS = ("bot-planner", "bot-coder", "bot-reviewer", "bot-admin", "bot-assistant")
 _NOW = 1798286400.0
@@ -79,11 +79,11 @@ def test_usage_route_returns_the_complete_response(tmp_path: Path) -> None:
     week = [TokenUsage("bot-planner", 7, 8, 9), None, TokenUsage("bot-reviewer", 10, 11, 12), None, None]
     month = [TokenUsage("bot-planner", 13, 14, 15), None, TokenUsage("bot-reviewer", 16, 17, 18), None, None]
     with (
-        patch("homebotmanager.usage.day_start", side_effect=[100.0, 50.0, 10.0]) as day_start,
-        patch("homebotmanager.usage.all_tokens", side_effect=[today, week, month]) as tokens,
-        patch("homebotmanager.usage.read_cpu", return_value=_CPU) as cpu,
-        patch("homebotmanager.usage.read_memory", return_value=_MEMORY),
-        patch("homebotmanager.usage.read_gpu", return_value=_GPU),
+        patch("roost.usage.day_start", side_effect=[100.0, 50.0, 10.0]) as day_start,
+        patch("roost.usage.all_tokens", side_effect=[today, week, month]) as tokens,
+        patch("roost.usage.read_cpu", return_value=_CPU) as cpu,
+        patch("roost.usage.read_memory", return_value=_MEMORY),
+        patch("roost.usage.read_gpu", return_value=_GPU),
     ):
         with _client(dependencies) as client:
             response = client.get("/v1/usage")
@@ -120,9 +120,9 @@ def test_usage_route_includes_model_speed(tmp_path: Path) -> None:
     expected = {"state": "writing", "output_per_s": 86.5, "input_per_s": 3000.2}
 
     with (
-        patch("homebotmanager.usage.day_start", return_value=0.0),
-        patch("homebotmanager.usage._safe_read", return_value=None),
-        patch("homebotmanager.usage.read_model_speed", return_value=expected) as read_speed,
+        patch("roost.usage.day_start", return_value=0.0),
+        patch("roost.usage._safe_read", return_value=None),
+        patch("roost.usage.read_model_speed", return_value=expected) as read_speed,
     ):
         with _client(dependencies) as client:
             response = client.get("/v1/usage")
@@ -138,8 +138,8 @@ def test_usage_route_uses_supplied_bots_in_every_window(tmp_path: Path) -> None:
     dependencies = _dependencies(tmp_path, bots=bots)
 
     with (
-        patch("homebotmanager.usage.day_start", return_value=0.0),
-        patch("homebotmanager.usage._safe_read", return_value=None),
+        patch("roost.usage.day_start", return_value=0.0),
+        patch("roost.usage._safe_read", return_value=None),
     ):
         with _client(dependencies) as client:
             response = client.get("/v1/usage")
@@ -181,10 +181,10 @@ def test_collect_usage_reads_plug_with_a_fresh_clock(tmp_path: Path) -> None:
     dependencies = _dependencies(tmp_path, plug_file, clock)
 
     with (
-        patch("homebotmanager.usage.read_cpu", return_value=_CPU),
-        patch("homebotmanager.usage.read_memory", return_value=_MEMORY),
-        patch("homebotmanager.usage.read_gpu", return_value=_GPU),
-        patch("homebotmanager.usage.read_plug", return_value={"watts": 183.4}) as read_plug,
+        patch("roost.usage.read_cpu", return_value=_CPU),
+        patch("roost.usage.read_memory", return_value=_MEMORY),
+        patch("roost.usage.read_gpu", return_value=_GPU),
+        patch("roost.usage.read_plug", return_value={"watts": 183.4}) as read_plug,
     ):
         result = collect_usage(dependencies)
 
@@ -200,7 +200,7 @@ def test_create_app_configures_plug_file(tmp_path: Path) -> None:
     """Application composition points the usage reader at the state plug file."""
     settings = Settings("127.0.0.1", 8650, tmp_path / "bots", tmp_path / "state")
 
-    with patch("homebotmanager.app.UsageDependencies", wraps=UsageDependencies) as constructor:
+    with patch("roost.app.UsageDependencies", wraps=UsageDependencies) as constructor:
         create_app(settings)
 
     assert constructor.call_args.kwargs["plug_file"] == tmp_path / "state" / "plug.json"
@@ -211,7 +211,7 @@ def test_create_app_configures_model_url(tmp_path: Path) -> None:
     url = "http://127.0.0.1:8090"
     settings = Settings("127.0.0.1", 8650, tmp_path / "bots", tmp_path / "state", model_url=url)
 
-    with patch("homebotmanager.app.UsageDependencies", wraps=UsageDependencies) as constructor:
+    with patch("roost.app.UsageDependencies", wraps=UsageDependencies) as constructor:
         create_app(settings)
 
     assert constructor.call_args.kwargs["model_url"] == url
@@ -226,9 +226,9 @@ def test_create_app_uses_configured_bots_for_usage(tmp_path: Path) -> None:
     settings = Settings("127.0.0.1", 8650, tmp_path / "bots", tmp_path / "state", bots=bots)
 
     with (
-        patch("homebotmanager.app.verify_request"),
-        patch("homebotmanager.usage.day_start", return_value=0.0),
-        patch("homebotmanager.usage._safe_read", return_value=None),
+        patch("roost.app.verify_request"),
+        patch("roost.usage.day_start", return_value=0.0),
+        patch("roost.usage._safe_read", return_value=None),
     ):
         with TestClient(create_app(settings)) as client:
             response = client.get("/v1/usage")
@@ -243,10 +243,10 @@ def test_create_app_uses_configured_bots_for_usage(tmp_path: Path) -> None:
 def test_usage_route_marks_a_bot_without_database_as_null(tmp_path: Path) -> None:
     """Missing bot databases produce null token values in all three windows."""
     with (
-        patch("homebotmanager.usage.day_start", return_value=0.0),
-        patch("homebotmanager.usage.read_cpu", return_value=None),
-        patch("homebotmanager.usage.read_memory", return_value=None),
-        patch("homebotmanager.usage.read_gpu", return_value=None),
+        patch("roost.usage.day_start", return_value=0.0),
+        patch("roost.usage.read_cpu", return_value=None),
+        patch("roost.usage.read_memory", return_value=None),
+        patch("roost.usage.read_gpu", return_value=None),
     ):
         with _client(_dependencies(tmp_path)) as client:
             response = client.get("/v1/usage")
@@ -262,11 +262,11 @@ def test_usage_route_marks_a_bot_without_database_as_null(tmp_path: Path) -> Non
 def test_usage_route_contains_read_errors_without_paths(tmp_path: Path) -> None:
     """Read failures return null fields and never expose private paths."""
     with (
-        patch("homebotmanager.usage.day_start", return_value=0.0),
-        patch("homebotmanager.usage.all_tokens", side_effect=OSError("private /bots")),
-        patch("homebotmanager.usage.read_cpu", side_effect=OSError("private /proc")),
-        patch("homebotmanager.usage.read_memory", side_effect=OSError("private /proc/meminfo")),
-        patch("homebotmanager.usage.read_gpu", side_effect=OSError("private /gpu")),
+        patch("roost.usage.day_start", return_value=0.0),
+        patch("roost.usage.all_tokens", side_effect=OSError("private /bots")),
+        patch("roost.usage.read_cpu", side_effect=OSError("private /proc")),
+        patch("roost.usage.read_memory", side_effect=OSError("private /proc/meminfo")),
+        patch("roost.usage.read_gpu", side_effect=OSError("private /gpu")),
     ):
         with _client(_dependencies(tmp_path)) as client:
             response = client.get("/v1/usage")
@@ -284,7 +284,7 @@ def test_usage_route_contains_read_errors_without_paths(tmp_path: Path) -> None:
 def test_usage_request_without_signature_is_unauthorized(tmp_path: Path) -> None:
     """The composed application keeps usage behind the global device-key middleware."""
     settings = Settings(host="127.0.0.1", port=8650, bots_dir=tmp_path / "bots", state_dir=tmp_path / "state")
-    with patch("homebotmanager.usage.collect_usage") as collect:
+    with patch("roost.usage.collect_usage") as collect:
         with TestClient(create_app(settings)) as client:
             response = client.get("/v1/usage")
 

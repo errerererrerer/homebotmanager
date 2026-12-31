@@ -10,8 +10,8 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from homebotmanager.bots import BotRegistry
-from homebotmanager.bot_client import BotError, BotReply, ask_bot
+from roost.bots import BotRegistry
+from roost.bot_client import BotError, BotReply, ask_bot
 
 
 class FakeResponse:
@@ -96,7 +96,7 @@ def test_ask_bot_sends_a_supplied_session_header(tmp_path: Path) -> None:
 def test_default_opener_disables_proxy_and_redirects(tmp_path: Path) -> None:
     """The default transport explicitly disables proxies and redirect following."""
     response = FakeResponse(b'{"choices":[{"message":{"content":"Hello"}}]}')
-    with patch("homebotmanager.bot_client.urllib.request.build_opener") as build:
+    with patch("roost.bot_client.urllib.request.build_opener") as build:
         build.return_value.open = Mock(return_value=response)
         ask_bot(_registry(tmp_path), "bot-coder", "Hello")
 

@@ -14,10 +14,10 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from homebotmanager.app import create_app
-from homebotmanager.bots import BotStatus
-from homebotmanager.config import BotConfig, ModelConfig, Settings
-from homebotmanager.security import (
+from roost.app import create_app
+from roost.bots import BotStatus
+from roost.config import BotConfig, ModelConfig, Settings
+from roost.security import (
     DEVICE_HEADER,
     KEY_HEADER,
     NONCE_HEADER,
@@ -25,8 +25,8 @@ from homebotmanager.security import (
     TIME_HEADER,
     canonical_request,
 )
-from homebotmanager.status import create_router, current_mode, group_running, queue_held, service_states
-from homebotmanager.store import Phone, save_phone
+from roost.status import create_router, current_mode, group_running, queue_held, service_states
+from roost.store import Phone, save_phone
 
 _BOTS = (
     BotConfig(name="bot-planner", port=8645, label="bot-planner"),
@@ -454,7 +454,7 @@ def test_signed_status_request_returns_the_exact_response(tmp_path: Path) -> Non
     runner = _status_runner()
 
     with (
-        patch("homebotmanager.bots.BotRegistry.statuses", return_value=_five_statuses()),
+        patch("roost.bots.BotRegistry.statuses", return_value=_five_statuses()),
         patch("subprocess.run", new=runner),
     ):
         with TestClient(create_app(settings)) as client:
@@ -507,7 +507,7 @@ def test_status_request_without_signature_is_unauthorized(tmp_path: Path) -> Non
     """The new route remains behind the existing global signature middleware."""
     runner = Mock()
     with (
-        patch("homebotmanager.bots.BotRegistry.statuses") as statuses,
+        patch("roost.bots.BotRegistry.statuses") as statuses,
         patch("subprocess.run", new=runner),
     ):
         with TestClient(create_app(_settings(tmp_path))) as client:

@@ -8,14 +8,14 @@ from unittest.mock import patch
 
 import pytest
 
-from homebotmanager.conversations import (
+from roost.conversations import (
     forget_message_job,
     load_conversation,
     load_message_job,
     save_conversation,
     save_message_job,
 )
-from homebotmanager.store import Phone, _locked_state, consume_nonce, delete_phone, load_phone, save_phone
+from roost.store import Phone, _locked_state, consume_nonce, delete_phone, load_phone, save_phone
 
 DEVICE_ID = "phone-123"
 DEVICE_DIGEST = hashlib.sha256(DEVICE_ID.encode("utf-8")).hexdigest()
@@ -116,7 +116,7 @@ def test_load_conversation_rejects_invalid_bot_names(tmp_path: Path, bot: str) -
 def test_save_conversation_rejects_invalid_bot_names(tmp_path: Path, bot: str) -> None:
     """Invalid bot names are refused before any conversation file is written."""
     with (
-        patch("homebotmanager.conversations._atomic_write_json") as write_mock,
+        patch("roost.conversations._atomic_write_json") as write_mock,
         pytest.raises(ValueError, match="Invalid bot name"),
     ):
         save_conversation(tmp_path, DEVICE_ID, bot, "session-abc")
@@ -136,7 +136,7 @@ def test_delete_phone_removes_phone_nonces_and_conversations_under_one_lock(tmp_
     save_conversation(tmp_path, "phone-123", "bot-planner", "session-planner")
     save_conversation(tmp_path, "phone-456", "bot-coder", "session-other-phone")
 
-    with patch("homebotmanager.store._locked_state", wraps=_locked_state) as lock_mock:
+    with patch("roost.store._locked_state", wraps=_locked_state) as lock_mock:
         delete_phone(tmp_path, "phone-123")
 
     assert lock_mock.call_count == 1
@@ -152,7 +152,7 @@ def test_save_conversation_write_error_preserves_previous_session(tmp_path: Path
     save_conversation(tmp_path, "phone-123", "bot-coder", "old-session")
 
     with (
-        patch("homebotmanager.conversations._atomic_write_json", side_effect=OSError("disk full")),
+        patch("roost.conversations._atomic_write_json", side_effect=OSError("disk full")),
         pytest.raises(OSError, match="disk full"),
     ):
         save_conversation(tmp_path, "phone-123", "bot-coder", "new-session")
@@ -167,7 +167,7 @@ def test_delete_phone_conversation_error_leaves_phone_deleted(tmp_path: Path) ->
     save_conversation(tmp_path, "phone-123", "bot-coder", "session-abc")
 
     with (
-        patch("homebotmanager.store.shutil.rmtree", side_effect=OSError("remove failed")),
+        patch("roost.store.shutil.rmtree", side_effect=OSError("remove failed")),
         pytest.raises(OSError, match="remove failed"),
     ):
         delete_phone(tmp_path, "phone-123")

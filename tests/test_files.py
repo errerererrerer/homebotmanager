@@ -11,10 +11,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from homebotmanager.app import create_app, serve
-from homebotmanager.config import Settings
-from homebotmanager.files import MAX_FILE_BYTES, PhoneFiles
-from homebotmanager.security import DEVICE_HEADER
+from roost.app import create_app, serve
+from roost.config import Settings
+from roost.files import MAX_FILE_BYTES, PhoneFiles
+from roost.security import DEVICE_HEADER
 
 FILE_ID = "a" * 32
 OTHER_FILE_ID = "b" * 32
@@ -42,7 +42,7 @@ def _settings(tmp_path: Path) -> Settings:
 
 def _post_file(app: FastAPI, file_id: str = FILE_ID, offset: int | str = 0, body: bytes = b"x") -> Response:
     """Post one raw chunk while isolating only signature verification."""
-    with patch("homebotmanager.app.verify_request"), TestClient(app) as client:
+    with patch("roost.app.verify_request"), TestClient(app) as client:
         return client.post(
             f"/v1/files/{file_id}?offset={offset}",
             content=body,
@@ -82,7 +82,7 @@ def test_write_rejects_wrong_offset_without_changing_the_file(tmp_path: Path) ->
 
 def test_write_enforces_the_size_limit_and_preserves_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The inclusive limit succeeds while a larger chunk leaves the file unchanged."""
-    monkeypatch.setattr("homebotmanager.files.MAX_FILE_BYTES", 4)
+    monkeypatch.setattr("roost.files.MAX_FILE_BYTES", 4)
     state_dir = tmp_path / "state"
     files = PhoneFiles(state_dir)
 
@@ -112,7 +112,7 @@ def test_write_uses_private_modes_and_separates_phone_directories(tmp_path: Path
 def test_write_propagates_disk_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An operating-system failure is not converted into a successful write."""
     files = PhoneFiles(tmp_path / "state")
-    monkeypatch.setattr("homebotmanager.files.os.open", lambda *_args: (_ for _ in ()).throw(OSError("disk")))
+    monkeypatch.setattr("roost.files.os.open", lambda *_args: (_ for _ in ()).throw(OSError("disk")))
 
     with pytest.raises(OSError, match="^disk$"):
         files.write("phone", FILE_ID, 0, b"x")
@@ -122,8 +122,8 @@ def test_write_fdopen_failure_closes_descriptor(tmp_path: Path) -> None:
     """A stream wrapper failure closes the raw file descriptor."""
     files = PhoneFiles(tmp_path / "state")
     with (
-        patch("homebotmanager.files.os.fdopen", side_effect=OSError("fdopen failed")),
-        patch("homebotmanager.files.os.close", wraps=os.close) as close_mock,
+        patch("roost.files.os.fdopen", side_effect=OSError("fdopen failed")),
+        patch("roost.files.os.close", wraps=os.close) as close_mock,
         pytest.raises(OSError, match="^fdopen failed$"),
     ):
         files.write("phone", FILE_ID, 0, b"x")
@@ -215,7 +215,7 @@ def test_file_endpoint_maps_wrong_offset_to_conflict(tmp_path: Path) -> None:
 
 def test_file_endpoint_maps_excess_size_to_413(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A chunk beyond the configured file limit returns the planned 413 response."""
-    monkeypatch.setattr("homebotmanager.files.MAX_FILE_BYTES", 4)
+    monkeypatch.setattr("roost.files.MAX_FILE_BYTES", 4)
     app = create_app(_settings(tmp_path))
 
     response = _post_file(app, body=b"12345")
@@ -251,7 +251,7 @@ def test_file_endpoint_rejects_an_empty_body(tmp_path: Path) -> None:
 def test_file_endpoint_hides_disk_errors(tmp_path: Path) -> None:
     """A disk failure returns a generic 500 without exposing its path."""
     app = create_app(_settings(tmp_path))
-    with patch("homebotmanager.files.PhoneFiles.write", side_effect=OSError("private /secret/path")):
+    with patch("roost.files.PhoneFiles.write", side_effect=OSError("private /secret/path")):
         response = _post_file(app)
 
     assert (response.status_code, response.json()) == (500, {"detail": "internal error"})
@@ -271,14 +271,14 @@ def test_serve_cleans_files_once_before_uvicorn(tmp_path: Path) -> None:
     """Server startup performs one cleanup immediately before starting uvicorn."""
     events: list[str] = []
     with (
-        patch("homebotmanager.app.TelegramRelay.start", side_effect=lambda: events.append("relay")),
+        patch("roost.app.TelegramRelay.start", side_effect=lambda: events.append("relay")),
         patch(
-            "homebotmanager.files.PhoneFiles.clean",
+            "roost.files.PhoneFiles.clean",
             side_effect=lambda _now: events.append("clean"),
         ) as clean_mock,
-        patch("homebotmanager.app.time.time", return_value=123.0),
+        patch("roost.app.time.time", return_value=123.0),
         patch(
-            "homebotmanager.app.uvicorn.run",
+            "roost.app.uvicorn.run",
             side_effect=lambda *_args, **_kwargs: events.append("server"),
         ),
     ):

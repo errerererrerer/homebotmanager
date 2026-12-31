@@ -1,0 +1,61 @@
+package com.errerererrerer.roost.language
+
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.w3c.dom.Element
+
+class TranslationResourcesTest {
+    private val resourceRoot = File("src/main/res")
+
+    @Test
+    fun translationDirectoriesMatchLanguageOptionsAndNamesAreDistinct() {
+        val directories = translationDirectories()
+        val names = directories.associate { directory ->
+            translationCode(directory) to readTranslation(directory).getValue("language_name")
+        }
+
+        assertEquals(LANGUAGE_OPTIONS.map { it.code }.toSet(), names.keys)
+        assertEquals(directories.size, names.size)
+        assertEquals(names.size, names.values.toSet().size)
+        assertTrue(names.values.all { it.isNotEmpty() })
+    }
+
+    @Test
+    fun translationKeysAndPlaceholdersMatchEnglish() {
+        val english = readTranslation(File(resourceRoot, "values"))
+        assertEquals(setOf("%1\$d", "%2\$s", "%%"), placeholders(english.getValue("usage_core")))
+
+        translationDirectories().forEach { directory ->
+            val translated = readTranslation(directory)
+            assertEquals(english.keys, translated.keys)
+            english.forEach { (key, value) ->
+                assertEquals(placeholders(value), placeholders(translated.getValue(key)))
+            }
+        }
+    }
+
+    private fun translationDirectories(): List<File> =
+        requireNotNull(resourceRoot.listFiles()) { "Missing resource directory" }
+            .filter { it.isDirectory && (it.name == "values" || it.name.startsWith("values-")) }
+            .sortedBy { it.name }
+
+    private fun translationCode(directory: File): String =
+        if (directory.name == "values") "en" else directory.name.removePrefix("values-")
+
+    private fun readTranslation(directory: File): Map<String, String> {
+        val document = DocumentBuilderFactory.newInstance()
+            .newDocumentBuilder()
+            .parse(File(directory, "strings.xml"))
+        val nodes = document.getElementsByTagName("string")
+        return (0 until nodes.length).associate { index ->
+            val element = nodes.item(index) as Element
+            element.getAttribute("name") to element.textContent
+        }
+    }
+
+    private fun placeholders(value: String): Set<String> =
+        Regex("%(?:\\d+\\$)?[a-zA-Z%]").findAll(value).map { it.value }.toSet()
+}

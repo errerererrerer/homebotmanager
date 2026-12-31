@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">HomeBotManager</string>
+    <string name="app_name">Roost</string>
+    <string name="language_name">English</string>
+    <string name="language_label">Language</string>
     <string name="not_paired">This phone is not paired yet</string>
     <string name="cancel">Cancel</string>
     <string name="status_title">Bot status</string>

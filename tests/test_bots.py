@@ -12,8 +12,8 @@ from urllib.request import Request
 
 import pytest
 
-from homebotmanager.bots import Bot, BotRegistry, BotStatus
-from homebotmanager.config import DEFAULT_BOTS, BotConfig
+from roost.bots import Bot, BotRegistry, BotStatus
+from roost.config import DEFAULT_BOTS, BotConfig
 
 
 def test_default_bots_contain_exactly_the_five_names_and_ports() -> None:
@@ -207,7 +207,7 @@ def test_legacy_getcode_response_is_accepted(tmp_path: Path) -> None:
 
 def test_default_opener_disables_proxy_and_redirects(tmp_path: Path) -> None:
     """The default transport has no proxy and rejects redirect requests."""
-    with patch("homebotmanager.bots.urllib.request.build_opener") as build:
+    with patch("roost.bots.urllib.request.build_opener") as build:
         build.return_value.open = Mock()
         BotRegistry(tmp_path)
 

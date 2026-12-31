@@ -8,9 +8,9 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.types import Message, Receive, Scope, Send
 
-from homebotmanager.app import create_app
-from homebotmanager.config import Settings
-from homebotmanager.limits import MAX_BODY_BYTES, BodyLimitMiddleware
+from roost.app import create_app
+from roost.config import Settings
+from roost.limits import MAX_BODY_BYTES, BodyLimitMiddleware
 
 
 def _request(body: bytes, more_body: bool = False) -> Message:

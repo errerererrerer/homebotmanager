@@ -11,8 +11,8 @@ from unittest.mock import patch
 import pytest
 from pydantic import ValidationError
 
-from homebotmanager.delivery import BotFiles, ChatFile
-from homebotmanager.files import MAX_FILE_BYTES, PhoneFiles
+from roost.delivery import BotFiles, ChatFile
+from roost.files import MAX_FILE_BYTES, PhoneFiles
 
 DEVICE_ID = "phone"
 BOT = "bot-coder"
@@ -31,7 +31,7 @@ def _setup(tmp_path: Path, bot_home: str = "") -> tuple[BotFiles, PhoneFiles, Pa
     bots_dir = tmp_path / "bots"
     (bots_dir / BOT).mkdir(parents=True)
     uploads = PhoneFiles(tmp_path / "state")
-    home = bots_dir / BOT / "cache" / "homebotmanager"
+    home = bots_dir / BOT / "cache" / "roost"
     return BotFiles(uploads, bots_dir, bot_home), uploads, home
 
 
@@ -114,7 +114,7 @@ def test_deliver_bot_home_changes_only_returned_text(tmp_path: Path) -> None:
 
     returned = bot_files.deliver(DEVICE_ID, BOT, [ChatFile(id=FILE_ID, name="report.pdf", size=4)])
 
-    assert returned == [f"{bot_home}/cache/homebotmanager/{name}"]
+    assert returned == [f"{bot_home}/cache/roost/{name}"]
     assert (home / name).read_bytes() == b"data"
     assert not Path(bot_home).exists()
 
@@ -203,7 +203,7 @@ def test_deliver_copy_failure_preserves_sources_and_retry_works(tmp_path: Path) 
             raise OSError("disk")
         original_copy(source, destination)
 
-    with patch("homebotmanager.delivery.shutil.copyfileobj", side_effect=fail_second) as copy_mock:
+    with patch("roost.delivery.shutil.copyfileobj", side_effect=fail_second) as copy_mock:
         with pytest.raises(OSError, match="^disk$"):
             bot_files.deliver(DEVICE_ID, BOT, metadata)
 
@@ -262,7 +262,7 @@ def test_deliver_rejects_bot_path_components(tmp_path: Path, bot: str) -> None:
     assert not home.exists()
 
 
-@pytest.mark.parametrize("folder", ["cache", "homebotmanager"])
+@pytest.mark.parametrize("folder", ["cache", "roost"])
 def test_deliver_rejects_symlinked_directories(tmp_path: Path, folder: str) -> None:
     """A symlinked cache or home directory cannot redirect a write."""
     bot_files, uploads, home = _setup(tmp_path)
@@ -274,7 +274,7 @@ def test_deliver_rejects_symlinked_directories(tmp_path: Path, folder: str) -> N
         (bot_dir / "cache").symlink_to(external, target_is_directory=True)
     else:
         (bot_dir / "cache").mkdir()
-        (bot_dir / "cache" / "homebotmanager").symlink_to(external, target_is_directory=True)
+        (bot_dir / "cache" / "roost").symlink_to(external, target_is_directory=True)
 
     with pytest.raises(OSError):
         bot_files.deliver(DEVICE_ID, BOT, [ChatFile(id=FILE_ID, name="report.txt", size=4)])
@@ -323,7 +323,7 @@ def test_deliver_cleans_only_old_regular_files(tmp_path: Path) -> None:
     os.utime(boundary, (now - max_age, now - max_age))
     name = f"{FILE_ID[:8]}-report.txt"
 
-    with patch("homebotmanager.delivery.time.time", return_value=now):
+    with patch("roost.delivery.time.time", return_value=now):
         returned = bot_files.deliver(DEVICE_ID, BOT, [ChatFile(id=FILE_ID, name="report.txt", size=3)])
 
     assert returned == [str(home / name)]
@@ -340,7 +340,7 @@ def test_deliver_ignores_cleanup_listing_errors(tmp_path: Path) -> None:
     _store(uploads, DEVICE_ID, FILE_ID, b"data")
     name = f"{FILE_ID[:8]}-report.txt"
 
-    with patch("homebotmanager.delivery.os.listdir", side_effect=OSError("cleanup")):
+    with patch("roost.delivery.os.listdir", side_effect=OSError("cleanup")):
         returned = bot_files.deliver(DEVICE_ID, BOT, [ChatFile(id=FILE_ID, name="report.txt", size=4)])
 
     assert returned == [str(home / name)]
@@ -353,8 +353,8 @@ def test_deliver_fdopen_failure_closes_descriptors(tmp_path: Path) -> None:
     _store(uploads, DEVICE_ID, FILE_ID, b"data")
 
     with (
-        patch("homebotmanager.delivery.os.fdopen", side_effect=OSError("fdopen failed")),
-        patch("homebotmanager.delivery.os.close", wraps=os.close) as close_mock,
+        patch("roost.delivery.os.fdopen", side_effect=OSError("fdopen failed")),
+        patch("roost.delivery.os.close", wraps=os.close) as close_mock,
         pytest.raises(OSError, match="^fdopen failed$"),
     ):
         bot_files.deliver(DEVICE_ID, BOT, [ChatFile(id=FILE_ID, name="report.txt", size=4)])

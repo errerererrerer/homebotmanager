@@ -11,11 +11,11 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-import homebotmanager.relay as relay_module
-from homebotmanager.bot_client import BotError, BotReply
-from homebotmanager.messages import APP_NOTE_MARKER
-from homebotmanager.relay import TelegramRelay
-from homebotmanager.telegram import SendResult, split_text
+import roost.relay as relay_module
+from roost.bot_client import BotError, BotReply
+from roost.messages import APP_NOTE_MARKER
+from roost.relay import TelegramRelay
+from roost.telegram import SendResult, split_text
 
 
 def _make_relay(tmp_path: Path, send: Mock, note: Mock, now: float = 1700000000.0) -> TelegramRelay:
@@ -51,7 +51,7 @@ def test_add_persists_private_entry_and_delivers_it(tmp_path: Path) -> None:
     note = Mock()
     relay = TelegramRelay(tmp_path, send, note, clock=lambda: 1700000000.0)
 
-    with patch("homebotmanager.relay.threading.Event.set") as wake:
+    with patch("roost.relay.threading.Event.set") as wake:
         relay.add("bot-coder", "Question\nignored", "Answer")
     wake.assert_called_once_with()
     send.assert_not_called()
@@ -75,7 +75,7 @@ def test_add_persists_private_entry_and_delivers_it(tmp_path: Path) -> None:
     send.assert_called_once_with("bot-coder", "📱 Question\n\nAnswer")
     note.assert_called_once()
     assert note.call_args.args[0] == "bot-coder"
-    assert note.call_args.args[1].startswith("[homebotmanager]")
+    assert note.call_args.args[1].startswith("[roost]")
     assert not list(outbox.glob("*.json"))
 
 
@@ -83,7 +83,7 @@ def test_start_launches_one_daemon_worker(tmp_path: Path) -> None:
     """Starting the relay creates one daemon thread running the worker loop."""
     relay = TelegramRelay(tmp_path, Mock(), Mock())
 
-    with patch("homebotmanager.relay.threading.Thread") as thread_type:
+    with patch("roost.relay.threading.Thread") as thread_type:
         relay.start()
         relay.start()
 
@@ -269,7 +269,7 @@ def test_failed_unlink_does_not_resend_the_last_part(tmp_path: Path) -> None:
             raise OSError("private unlink detail")
         original_unlink(self, missing_ok=missing_ok)
 
-    with patch("homebotmanager.relay.Path.unlink", autospec=True, side_effect=fail_target):
+    with patch("roost.relay.Path.unlink", autospec=True, side_effect=fail_target):
         assert relay.deliver() is False
 
     assert send.call_count == 1
@@ -298,7 +298,7 @@ def test_run_forever_uses_capped_backoff_and_resets_after_empty(
 
     with (
         patch.object(relay, "deliver", side_effect=[False] * 8 + [True, False]) as deliver,
-        patch("homebotmanager.relay.threading.Event.wait", autospec=True, side_effect=wait),
+        patch("roost.relay.threading.Event.wait", autospec=True, side_effect=wait),
         pytest.raises(RuntimeError, match="stop worker"),
     ):
         relay.run_forever()
@@ -320,7 +320,7 @@ def test_run_forever_survives_oserror_and_resets_delay(tmp_path: Path, caplog: p
 
     with (
         patch.object(relay, "deliver", side_effect=[OSError("private failure"), True]) as deliver,
-        patch("homebotmanager.relay.threading.Event.wait", autospec=True, side_effect=wait),
+        patch("roost.relay.threading.Event.wait", autospec=True, side_effect=wait),
         caplog.at_level(logging.WARNING),
         pytest.raises(RuntimeError, match="stop worker"),
     ):
@@ -344,7 +344,7 @@ def test_failed_discard_leaves_the_file_for_retry(tmp_path: Path) -> None:
     path = _write_raw(tmp_path, "{not json")
     relay = _make_relay(tmp_path, Mock(), Mock())
 
-    with patch("homebotmanager.relay.Path.unlink", autospec=True, side_effect=OSError("private detail")):
+    with patch("roost.relay.Path.unlink", autospec=True, side_effect=OSError("private detail")):
         assert relay.deliver() is False
 
     assert path.exists()
@@ -355,7 +355,7 @@ def test_same_millisecond_adds_keep_insertion_order(tmp_path: Path) -> None:
     send = Mock(return_value=SendResult.SENT)
     relay = TelegramRelay(tmp_path, send, Mock(), clock=lambda: 1700000000.0)
 
-    with patch("homebotmanager.relay.secrets.token_hex", side_effect=["ffffffff", "00000000"]):
+    with patch("roost.relay.secrets.token_hex", side_effect=["ffffffff", "00000000"]):
         relay.add("bot-coder", "First", "One")
         relay.add("bot-coder", "Second", "Two")
 

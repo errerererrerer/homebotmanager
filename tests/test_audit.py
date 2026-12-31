@@ -15,14 +15,14 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from homebotmanager.app import create_app
-from homebotmanager.audit import write_audit
-from homebotmanager.bot_client import BotReply
-from homebotmanager.chat import ChatRequest, ChatService
-from homebotmanager.config import BotConfig, ModelConfig, Settings
-from homebotmanager.mode import ModeSwitcher
-from homebotmanager.security import DEVICE_HEADER
-from homebotmanager.store import Phone, _locked_state
+from roost.app import create_app
+from roost.audit import write_audit
+from roost.bot_client import BotReply
+from roost.chat import ChatRequest, ChatService
+from roost.config import BotConfig, ModelConfig, Settings
+from roost.mode import ModeSwitcher
+from roost.security import DEVICE_HEADER
+from roost.store import Phone, _locked_state
 
 
 def _phone() -> Phone:
@@ -48,8 +48,8 @@ def _records(path: Path) -> list[dict[str, object]]:
 def test_write_audit_records_exact_public_fields(tmp_path: Path, action: str, target: str, result: str) -> None:
     """Every supported action writes only the six planned fields and private mode."""
     with (
-        patch("homebotmanager.audit.load_phone", return_value=_phone()) as load_mock,
-        patch("homebotmanager.audit.time.time", return_value=1700000000),
+        patch("roost.audit.load_phone", return_value=_phone()) as load_mock,
+        patch("roost.audit.time.time", return_value=1700000000),
     ):
         write_audit(tmp_path, "phone-id", action, target, result)
 
@@ -73,7 +73,7 @@ def test_write_audit_records_exact_public_fields(tmp_path: Path, action: str, ta
 )
 def test_write_audit_rejects_unknown_action_and_result(tmp_path: Path, action: str, result: str, message: str) -> None:
     """Invalid event values are rejected before phone lookup or file creation."""
-    with patch("homebotmanager.audit.load_phone") as load_mock:
+    with patch("roost.audit.load_phone") as load_mock:
         with pytest.raises(ValueError, match=message):
             write_audit(tmp_path, "phone-id", action, "target", result)
 
@@ -83,7 +83,7 @@ def test_write_audit_rejects_unknown_action_and_result(tmp_path: Path, action: s
 
 def test_write_audit_uses_an_empty_phone_for_an_unknown_device(tmp_path: Path) -> None:
     """An unknown device has an empty phone name rather than a fabricated value."""
-    with patch("homebotmanager.audit.load_phone", return_value=None):
+    with patch("roost.audit.load_phone", return_value=None):
         write_audit(tmp_path, "missing", "mode", "second", "requested")
 
     assert _records(tmp_path / "audit.log")[0]["phone"] == ""
@@ -91,7 +91,7 @@ def test_write_audit_uses_an_empty_phone_for_an_unknown_device(tmp_path: Path) -
 
 def test_write_audit_uses_cli_phone_without_loading_a_device(tmp_path: Path) -> None:
     """The CLI identity has its own phone name and needs no device record."""
-    with patch("homebotmanager.audit.load_phone") as load_mock:
+    with patch("roost.audit.load_phone") as load_mock:
         write_audit(tmp_path, "cli", "pair", "cli", "requested")
 
     load_mock.assert_not_called()
@@ -101,8 +101,8 @@ def test_write_audit_uses_cli_phone_without_loading_a_device(tmp_path: Path) -> 
 def test_concurrent_audit_appends_are_complete_and_locked(tmp_path: Path) -> None:
     """Two parallel writers produce two complete lines under the state lock."""
     with (
-        patch("homebotmanager.audit.load_phone", return_value=None),
-        patch("homebotmanager.audit._locked_state", wraps=_locked_state) as lock_mock,
+        patch("roost.audit.load_phone", return_value=None),
+        patch("roost.audit._locked_state", wraps=_locked_state) as lock_mock,
     ):
         with ThreadPoolExecutor(max_workers=2) as executor:
             futures = [
@@ -129,8 +129,8 @@ def test_short_audit_write_raises_and_closes_the_descriptor(tmp_path: Path) -> N
         return len(data) - 1
 
     with (
-        patch("homebotmanager.audit.load_phone", return_value=None),
-        patch("homebotmanager.audit.os.write", side_effect=short_write) as write_mock,
+        patch("roost.audit.load_phone", return_value=None),
+        patch("roost.audit.os.write", side_effect=short_write) as write_mock,
     ):
         with pytest.raises(OSError, match="short write"):
             write_audit(tmp_path, "phone-id", "mode", "first", "requested")
@@ -173,7 +173,7 @@ def _settings(tmp_path: Path) -> Settings:
 
 def _post(app: FastAPI, path: str, payload: dict[str, object]) -> Response:
     """Post one JSON request with authentication isolated."""
-    with patch("homebotmanager.app.verify_request"), TestClient(app) as client:
+    with patch("roost.app.verify_request"), TestClient(app) as client:
         return client.post(path, json=payload, headers={DEVICE_HEADER: "phone"})
 
 
@@ -207,8 +207,8 @@ def test_mode_audit_failure_is_safe_and_precedes_the_retry(tmp_path: Path) -> No
     runner = Mock(side_effect=run)
     (tmp_path / "state").mkdir()
     with (
-        patch("homebotmanager.app.subprocess.run", new=runner),
-        patch("homebotmanager.app.write_audit", new=audit),
+        patch("roost.app.subprocess.run", new=runner),
+        patch("roost.app.write_audit", new=audit),
     ):
         app = create_app(_settings(tmp_path))
         first = _post(app, "/v1/mode", {"mode": "first"})
@@ -263,8 +263,8 @@ def test_chat_audit_failure_is_safe_and_precedes_the_retry(tmp_path: Path) -> No
 
     ask = Mock(side_effect=answer)
     with (
-        patch("homebotmanager.app.ask_bot", new=ask),
-        patch("homebotmanager.app.write_audit", new=audit),
+        patch("roost.app.ask_bot", new=ask),
+        patch("roost.app.write_audit", new=audit),
     ):
         app = create_app(_settings(tmp_path))
         first = _post(app, "/v1/chat/bot-coder", {"message": "private message"})
@@ -315,7 +315,7 @@ def test_chat_audit_log_excludes_the_message_body(tmp_path: Path) -> None:
         answered.set()
         return BotReply(text="answer", session_id="session")
 
-    with patch("homebotmanager.app.ask_bot", side_effect=answer):
+    with patch("roost.app.ask_bot", side_effect=answer):
         app = create_app(_settings(tmp_path))
         response = _post(app, "/v1/chat/bot-coder", {"message": message})
         assert response.status_code == 202

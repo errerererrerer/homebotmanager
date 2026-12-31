@@ -5,15 +5,15 @@ plugins {
 }
 
 android {
-    namespace = "com.errerererrerer.homebotmanager"
+    namespace = "com.errerererrerer.roost"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.errerererrerer.homebotmanager"
+        applicationId = "com.errerererrerer.roost"
         minSdk = 28
         targetSdk = 37
-        versionCode = 16
-        versionName = "0.11.0"
+        versionCode = 17
+        versionName = "0.12.0"
     }
 
     buildFeatures {

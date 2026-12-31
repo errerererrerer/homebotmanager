@@ -9,9 +9,9 @@ from unittest.mock import patch
 
 import pytest
 
-from homebotmanager.config import BotConfig, ModelConfig, Settings, load_settings
-from homebotmanager.__main__ import main
-from homebotmanager.setup_config import find_bots, init_config, next_commands, write_new_file
+from roost.config import BotConfig, ModelConfig, Settings, load_settings
+from roost.__main__ import main
+from roost.setup_config import find_bots, init_config, next_commands, write_new_file
 
 
 def _write_env(directory: Path, name: str, text: str) -> None:
@@ -102,7 +102,7 @@ def test_find_bots_skips_symlinked_files(tmp_path: Path) -> None:
 
 def test_write_new_file_creates_private_file(tmp_path: Path) -> None:
     """The atomic writer stores exact text with the requested private mode."""
-    path = tmp_path / "homebotmanager.toml"
+    path = tmp_path / "roost.toml"
 
     write_new_file(path, 'host = "127.0.0.1"\n', 0o600)
 
@@ -112,7 +112,7 @@ def test_write_new_file_creates_private_file(tmp_path: Path) -> None:
 
 def test_write_new_file_preserves_existing_file(tmp_path: Path) -> None:
     """An existing destination raises FileExistsError and keeps its content."""
-    path = tmp_path / "homebotmanager.toml"
+    path = tmp_path / "roost.toml"
     path.write_text("original\n", encoding="utf-8")
 
     with pytest.raises(FileExistsError):
@@ -123,10 +123,10 @@ def test_write_new_file_preserves_existing_file(tmp_path: Path) -> None:
 
 def test_write_new_file_removes_temporary_file_on_error(tmp_path: Path) -> None:
     """A link failure leaves neither the destination nor a temporary file."""
-    path = tmp_path / "homebotmanager.toml"
+    path = tmp_path / "roost.toml"
 
     with (
-        patch("homebotmanager.setup_config.os.link", side_effect=OSError("link failed")),
+        patch("roost.setup_config.os.link", side_effect=OSError("link failed")),
         pytest.raises(OSError, match="link failed"),
     ):
         write_new_file(path, "content\n", 0o600)
@@ -212,9 +212,9 @@ def test_init_config_normalizes_relative_and_home_paths(tmp_path: Path, monkeypa
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
 
-    returned_path, _found = init_config(Path("bots"), Path("~/state"), Path("config/homebotmanager.toml"), 8650)
+    returned_path, _found = init_config(Path("bots"), Path("~/state"), Path("config/roost.toml"), 8650)
 
-    assert returned_path == tmp_path / "config" / "homebotmanager.toml"
+    assert returned_path == tmp_path / "config" / "roost.toml"
     settings = load_settings(returned_path)
     assert settings.bots_dir == bots_dir
     assert settings.state_dir == tmp_path / "state"
@@ -222,7 +222,7 @@ def test_init_config_normalizes_relative_and_home_paths(tmp_path: Path, monkeypa
 
 def test_init_config_rejects_missing_directory_without_writes(tmp_path: Path) -> None:
     """A missing bots directory fails before creating config or state paths."""
-    config_path = tmp_path / "new-config" / "homebotmanager.toml"
+    config_path = tmp_path / "new-config" / "roost.toml"
     state_dir = tmp_path / "new-state"
 
     with pytest.raises(ValueError, match="Bots directory"):
@@ -237,7 +237,7 @@ def test_init_config_rejects_no_bots_without_writes(tmp_path: Path) -> None:
     """An empty bots directory fails before creating config or state paths."""
     bots_dir = tmp_path / "bots"
     bots_dir.mkdir()
-    config_path = tmp_path / "new-config" / "homebotmanager.toml"
+    config_path = tmp_path / "new-config" / "roost.toml"
     state_dir = tmp_path / "new-state"
 
     with pytest.raises(ValueError, match="No usable bots"):
@@ -260,7 +260,7 @@ def test_init_config_rejects_invalid_settings_without_writes(
     bots_dir.mkdir()
     for index, port in enumerate(bot_ports):
         _write_env(bots_dir, f"bot-{index}.env", f"API_SERVER_KEY=secret\nAPI_SERVER_PORT={port}\n")
-    config_path = tmp_path / "new-config" / "homebotmanager.toml"
+    config_path = tmp_path / "new-config" / "roost.toml"
     state_dir = tmp_path / "new-state"
 
     with pytest.raises(ValueError):
@@ -277,7 +277,7 @@ def test_init_cli_success_output(tmp_path: Path, capsys: pytest.CaptureFixture[s
     bots_dir.mkdir()
     _write_env(bots_dir, "bot-one.env", "API_SERVER_KEY=secret\nAPI_SERVER_PORT=8645\n")
     state_dir = tmp_path / "state"
-    config_path = tmp_path / "config" / "homebotmanager.toml"
+    config_path = tmp_path / "config" / "roost.toml"
 
     result = main(_cli_args(bots_dir, state_dir, config_path))
 
@@ -290,10 +290,10 @@ def test_init_cli_success_output(tmp_path: Path, capsys: pytest.CaptureFixture[s
         "bot-one: 8645\n"
         f"Configuration: {config_path}\n"
         "Next commands:\n"
-        f"{executable} -m homebotmanager check --config {quoted_config}\n"
-        f"{executable} -m homebotmanager service --config {quoted_config}\n"
-        f"{executable} -m homebotmanager serve --config {quoted_config}\n"
-        f"{executable} -m homebotmanager pair --config {quoted_config}\n"
+        f"{executable} -m roost check --config {quoted_config}\n"
+        f"{executable} -m roost service --config {quoted_config}\n"
+        f"{executable} -m roost serve --config {quoted_config}\n"
+        f"{executable} -m roost pair --config {quoted_config}\n"
     )
     assert captured.err == ""
     assert "secret" not in captured.out + captured.err
@@ -303,13 +303,13 @@ def test_init_cli_success_output(tmp_path: Path, capsys: pytest.CaptureFixture[s
 def test_next_commands_quote_executable_and_config_with_spaces() -> None:
     """Commands remain directly executable when both paths contain spaces."""
     with patch("sys.executable", "/tmp/python env/bin/python"):
-        commands = next_commands(Path("/tmp/config dir/homebotmanager.toml"))
+        commands = next_commands(Path("/tmp/config dir/roost.toml"))
 
     assert commands == [
-        "'/tmp/python env/bin/python' -m homebotmanager check --config '/tmp/config dir/homebotmanager.toml'",
-        "'/tmp/python env/bin/python' -m homebotmanager service --config '/tmp/config dir/homebotmanager.toml'",
-        "'/tmp/python env/bin/python' -m homebotmanager serve --config '/tmp/config dir/homebotmanager.toml'",
-        "'/tmp/python env/bin/python' -m homebotmanager pair --config '/tmp/config dir/homebotmanager.toml'",
+        "'/tmp/python env/bin/python' -m roost check --config '/tmp/config dir/roost.toml'",
+        "'/tmp/python env/bin/python' -m roost service --config '/tmp/config dir/roost.toml'",
+        "'/tmp/python env/bin/python' -m roost serve --config '/tmp/config dir/roost.toml'",
+        "'/tmp/python env/bin/python' -m roost pair --config '/tmp/config dir/roost.toml'",
     ]
 
 
@@ -332,7 +332,7 @@ def test_init_cli_failures_return_one(
         for index in range(2):
             _write_env(bots_dir, f"bot-{index}.env", "API_SERVER_KEY=secret\nAPI_SERVER_PORT=8645\n")
     state_dir = tmp_path / "state"
-    config_path = tmp_path / "config" / "homebotmanager.toml"
+    config_path = tmp_path / "config" / "roost.toml"
 
     result = main(_cli_args(bots_dir, state_dir, config_path))
 
@@ -352,7 +352,7 @@ def test_init_cli_preserves_existing_file(tmp_path: Path, capsys: pytest.Capture
     bots_dir.mkdir()
     _write_env(bots_dir, "bot-one.env", "API_SERVER_KEY=secret\nAPI_SERVER_PORT=8645\n")
     state_dir = tmp_path / "state"
-    config_path = tmp_path / "homebotmanager.toml"
+    config_path = tmp_path / "roost.toml"
     config_path.write_text("original\n", encoding="utf-8")
 
     result = main(_cli_args(bots_dir, state_dir, config_path))
@@ -377,21 +377,21 @@ def test_init_cli_uses_documented_defaults(
 
     assert result == 0
     capsys.readouterr()
-    settings = load_settings(tmp_path / ".config" / "homebotmanager" / "homebotmanager.toml")
+    settings = load_settings(tmp_path / ".config" / "roost" / "roost.toml")
     assert settings.port == 8650
-    assert settings.state_dir == tmp_path / ".local" / "share" / "homebotmanager"
+    assert settings.state_dir == tmp_path / ".local" / "share" / "roost"
     assert settings.bots_dir == bots_dir
 
 
 def test_init_module_command(tmp_path: Path) -> None:
-    """The real python -m homebotmanager entry point creates the requested config."""
+    """The real python -m roost entry point creates the requested config."""
     bots_dir = tmp_path / "bots"
     bots_dir.mkdir()
     _write_env(bots_dir, "bot-one.env", "API_SERVER_KEY=secret\nAPI_SERVER_PORT=8645\n")
-    config_path = tmp_path / "homebotmanager.toml"
+    config_path = tmp_path / "roost.toml"
 
     completed = subprocess.run(
-        [sys.executable, "-m", "homebotmanager", "init", "--bots-dir", str(bots_dir), "--config", str(config_path)],
+        [sys.executable, "-m", "roost", "init", "--bots-dir", str(bots_dir), "--config", str(config_path)],
         text=True,
         timeout=10,
         check=False,

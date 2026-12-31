@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from homebotmanager.telegram import SendResult, TelegramSender, split_text
+from roost.telegram import SendResult, TelegramSender, split_text
 
 
 def test_split_text_keeps_short_text_together() -> None:
@@ -148,7 +148,7 @@ def test_send_uses_only_the_configured_bot_names(tmp_path: Path) -> None:
     sender = TelegramSender(tmp_path, opener=opener, bots=["bot-coder"])
 
     assert sender.send("bot-coder", "Hello") is SendResult.SENT
-    with patch("homebotmanager.telegram._read_env") as read_env:
+    with patch("roost.telegram._read_env") as read_env:
         assert sender.send("bot-planner", "Hello") is SendResult.REFUSED
 
     read_env.assert_not_called()
@@ -264,7 +264,7 @@ def test_send_does_not_expose_the_token(tmp_path: Path, caplog: pytest.LogCaptur
 def test_sender_uses_the_shared_safe_opener(tmp_path: Path) -> None:
     """The sender delegates proxy and redirect policy to the existing opener."""
     opener = Mock()
-    with patch("homebotmanager.telegram._get_opener", return_value=opener) as get_opener:
+    with patch("roost.telegram._get_opener", return_value=opener) as get_opener:
         TelegramSender(tmp_path)
 
     get_opener.assert_called_once_with(None)

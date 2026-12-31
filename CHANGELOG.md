@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.12.0] - 2026-12-31
+
+Languages and a new name.
+
+### Added
+
+- Language choice in the app: English by default, Polish optional, more languages with one translation file and one line of code
+- Notifications and numbers follow the chosen language
+
+### Changed
+
+- The project and the app are now called Roost
+- New app icon and project logo
+
 ## [0.11.0] - 2026-12-31
 
 Files and photos in chat.

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Installs or updates the HomeBotManager server on this PC. Safe to run again.
+# Installs or updates the Roost server on this PC. Safe to run again.
 # Usage: ./install.sh [directory with the bots]
 set -euo pipefail
 
 cd "$(dirname "$(readlink -f "$0")")"
-config="$HOME/.config/homebotmanager/homebotmanager.toml"
-unit="$HOME/.config/systemd/user/homebotmanager.service"
+config="$HOME/.config/roost/roost.toml"
+unit="$HOME/.config/systemd/user/roost.service"
 
 fail() {
     echo "Error: $1" >&2
@@ -26,13 +26,13 @@ if [ ! -f "$config" ]; then
         read -rp "Directory with your bots: " bots_dir
     fi
     bots_dir="${bots_dir/#\~/$HOME}"
-    .venv/bin/python -m homebotmanager init --bots-dir "$bots_dir" >/dev/null
+    .venv/bin/python -m roost init --bots-dir "$bots_dir" >/dev/null
 fi
-[ -f "$unit" ] || .venv/bin/python -m homebotmanager service --config "$config" >/dev/null
+[ -f "$unit" ] || .venv/bin/python -m roost service --config "$config" >/dev/null
 
 systemctl --user daemon-reload
-systemctl --user enable --quiet homebotmanager
-systemctl --user restart homebotmanager
+systemctl --user enable --quiet roost
+systemctl --user restart roost
 
 port=$(sed -n 's/^port = \([0-9]*\)$/\1/p' "$config" | head -n 1)
 serve="tailscale serve --bg --tcp $port tcp://127.0.0.1:$port"
@@ -40,9 +40,9 @@ if ! $serve >/dev/null 2>&1; then
     echo "Tailscale was not set up. Run this yourself: sudo $serve"
 fi
 
-.venv/bin/python -m homebotmanager check --config "$config" || echo "Fix the FAIL lines above, then run ./install.sh again."
+.venv/bin/python -m roost check --config "$config" || echo "Fix the FAIL lines above, then run ./install.sh again."
 if [ -t 0 ]; then
     read -rp "Pair a phone now? [Y/n] " answer
-    [[ "$answer" =~ ^[Nn] ]] || exec .venv/bin/python -m homebotmanager pair --config "$config"
+    [[ "$answer" =~ ^[Nn] ]] || exec .venv/bin/python -m roost pair --config "$config"
 fi
-echo "To pair a phone: .venv/bin/python -m homebotmanager pair --config $config"
+echo "To pair a phone: .venv/bin/python -m roost pair --config $config"

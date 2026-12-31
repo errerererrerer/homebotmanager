@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from homebotmanager.plug import read_plug
+from roost.plug import read_plug
 
 _NOW = 1798286400.0
 

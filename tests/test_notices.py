@@ -11,9 +11,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from homebotmanager.app import _invalid_request
-from homebotmanager.chat import FinishedChat
-from homebotmanager.notices import (
+from roost.app import _invalid_request
+from roost.chat import FinishedChat
+from roost.notices import (
     Notice,
     NoticeDependencies,
     Seen,
@@ -22,7 +22,7 @@ from homebotmanager.notices import (
     describe_order,
     read_order_states,
 )
-from homebotmanager.security import DEVICE_HEADER
+from roost.security import DEVICE_HEADER
 
 ORDER_ID = "12345678-123456"
 JOB_ID = "0123456789abcdef0123456789abcdef"
@@ -129,7 +129,7 @@ def test_read_order_states_keeps_twenty_highest_ids(tmp_path: Path) -> None:
 def test_read_order_states_returns_empty_for_missing_directory_and_listing_error(tmp_path: Path) -> None:
     """A missing queue and any directory listing OSError are safe empty states."""
     assert not read_order_states(tmp_path / "missing")
-    with patch("homebotmanager.notices.os.listdir", side_effect=OSError("private listing error")):
+    with patch("roost.notices.os.listdir", side_effect=OSError("private listing error")):
         assert not read_order_states(tmp_path / "bots")
 
 
@@ -345,7 +345,7 @@ def test_notices_immediate_notice_and_returned_cursor_do_not_repeat(tmp_path: Pa
     clock = Mock(return_value=0.0)
 
     with (
-        patch("homebotmanager.notices.load_phone", return_value=object()) as load_mock,
+        patch("roost.notices.load_phone", return_value=object()) as load_mock,
         _notice_client(service, tmp_path, sleep, clock) as client,
     ):
         first = _post_notices(client, {"seen": {"chats": {}, "orders": {}}})
@@ -372,7 +372,7 @@ def test_notices_round_trip_bounds_chats_and_keeps_new_bot(tmp_path: Path) -> No
     clock = Mock(return_value=0.0)
 
     with (
-        patch("homebotmanager.notices.load_phone", return_value=object()),
+        patch("roost.notices.load_phone", return_value=object()),
         _notice_client(service, tmp_path, sleep, clock) as client,
     ):
         first = _post_notices(client, {"seen": {"chats": previous_chats, "orders": {}}})
@@ -396,7 +396,7 @@ def test_notices_returns_notice_from_third_snapshot(tmp_path: Path) -> None:
     sleep, clock, sleeps = _fake_time()
 
     with (
-        patch("homebotmanager.notices.load_phone", return_value=object()) as load_mock,
+        patch("roost.notices.load_phone", return_value=object()) as load_mock,
         _notice_client(service, tmp_path, sleep, clock) as client,
     ):
         response = _post_notices(client, {"seen": {"chats": {}, "orders": {}}, "wait": 4})
@@ -418,7 +418,7 @@ def test_notices_wait_timeout_returns_current_cursor_and_no_notices(tmp_path: Pa
     sleep, clock, sleeps = _fake_time()
 
     with (
-        patch("homebotmanager.notices.load_phone", return_value=object()),
+        patch("roost.notices.load_phone", return_value=object()),
         _notice_client(service, tmp_path, sleep, clock) as client,
     ):
         response = _post_notices(client, {"seen": {"chats": {}, "orders": {}}, "wait": 3})
@@ -472,7 +472,7 @@ def test_notices_unpaired_during_wait_returns_401_without_notices(tmp_path: Path
     sleep, clock, sleeps = _fake_time()
 
     with (
-        patch("homebotmanager.notices.load_phone", return_value=None),
+        patch("roost.notices.load_phone", return_value=None),
         _notice_client(service, tmp_path, sleep, clock) as client,
     ):
         response = _post_notices(client, {"seen": {"chats": {}, "orders": {}}, "wait": 4})
@@ -490,7 +490,7 @@ def test_notices_load_phone_errors_return_500(tmp_path: Path, error: Exception) 
     sleep, clock, _sleeps = _fake_time()
 
     with (
-        patch("homebotmanager.notices.load_phone", side_effect=error),
+        patch("roost.notices.load_phone", side_effect=error),
         _notice_client(service, tmp_path, sleep, clock) as client,
     ):
         response = _post_notices(client, {"seen": {"chats": {}, "orders": {}}})
@@ -506,8 +506,8 @@ def test_notices_disabled_approvals_skip_orders_and_return_empty_orders(tmp_path
     sleep, clock, _sleeps = _fake_time()
 
     with (
-        patch("homebotmanager.notices.read_order_states") as read_mock,
-        patch("homebotmanager.notices.load_phone", return_value=object()),
+        patch("roost.notices.read_order_states") as read_mock,
+        patch("roost.notices.load_phone", return_value=object()),
         _notice_client(service, tmp_path, sleep, clock, approvals=False) as client,
     ):
         response = _post_notices(client, {"seen": {"chats": {}, "orders": {ORDER_ID: "waiting"}}})
