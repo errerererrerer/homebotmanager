@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from roost.app import create_app
+from roost.approvals import _read_file
 from roost.bots import BotStatus
 from roost.config import BotConfig, ModelConfig, Settings
 from roost.security import (
@@ -246,6 +247,18 @@ def _write_status_order(settings: Settings, progress: str | None = None) -> None
     if progress is not None:
         (queue / f"{order_id}.progress").write_text(progress, encoding="utf-8")
     (plans / "plan-x.md").write_text("## Group 35b — Coder\n**Goal:** write code\n", encoding="utf-8")
+
+
+def _write_status_history(settings: Settings, durations: tuple[int, ...]) -> list[str]:
+    """Write historical done actions and return their queue identifiers."""
+    queue = settings.bots_dir / "bot-planner" / "queue"
+    order_ids = [f"20261230-{index:06d}" for index in range(len(durations))]
+    for order_id, duration in zip(order_ids, durations, strict=True):
+        (queue / f"{order_id}.progress").write_text(
+            json.dumps({"groups": [{"state": "done", "started": 3000 - duration, "ended": 3000}]}),
+            encoding="utf-8",
+        )
+    return order_ids
 
 
 def _five_statuses() -> list[BotStatus]:
@@ -658,3 +671,189 @@ def test_status_request_without_signature_is_unauthorized(tmp_path: Path) -> Non
     assert response.json() == {"detail": "unauthorized"}
     statuses.assert_not_called()
     runner.assert_not_called()
+
+
+def _write_history_order(settings: Settings, order_id: str, status: str = "done\n") -> None:
+    """Create one finished queue order for history route tests."""
+    queue = settings.bots_dir / "bot-planner" / "queue"
+    plans = queue.parent / "plans"
+    queue.mkdir(parents=True, exist_ok=True)
+    plans.mkdir(exist_ok=True)
+    (queue / f"{order_id}.json").write_text(json.dumps({"plan": "plan-x.md", "groups": ["35b"]}), encoding="utf-8")
+    (queue / f"{order_id}.status").write_text(status, encoding="utf-8")
+    (plans / "plan-x.md").write_text("## Group 35b — Coder\n**Goal:** write code\n", encoding="utf-8")
+
+
+def test_history_route_paginates_with_before(tmp_path: Path) -> None:
+    """The history route returns older orders without repeating the cursor order."""
+    settings = replace(_settings(tmp_path), models=())
+    for order_id in ("20261229-000000", "20261230-000000", "20261231-000000"):
+        _write_history_order(settings, order_id)
+    registry = Mock(statuses=Mock(return_value=[]))
+    runner = Mock()
+
+    with _route_client(settings, registry, runner) as client:
+        first = client.get("/v1/status/history?limit=2")
+        second = client.get("/v1/status/history?before=20261230-000000&limit=2")
+
+    assert first.status_code == 200
+    assert [order["id"] for order in first.json()["orders"]] == ["20261231-000000", "20261230-000000"]
+    assert first.json()["next_before"] == "20261230-000000"
+    assert first.json()["more"] is True
+    assert second.status_code == 200
+    assert [order["id"] for order in second.json()["orders"]] == ["20261229-000000"]
+    assert second.json()["next_before"] == "20261229-000000"
+    assert second.json()["more"] is False
+
+
+def test_status_route_does_not_read_history(tmp_path: Path) -> None:
+    """The existing status response keeps its separate current-plan read path."""
+    settings = replace(_settings(tmp_path), models=())
+    registry = Mock(statuses=Mock(return_value=[]))
+    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=1, stdout=""))
+
+    with patch("roost.plan_progress.PlanProgressReader.history") as history:
+        with _route_client(settings, registry, runner) as client:
+            response = client.get("/v1/status")
+
+    assert response.status_code == 200
+    history.assert_not_called()
+
+
+def test_history_route_with_approvals_disabled_returns_empty_page(tmp_path: Path) -> None:
+    """Disabled approvals do not read the queue and return an empty history page."""
+    settings = replace(_settings(tmp_path), models=(), approvals=False)
+    registry = Mock(statuses=Mock(return_value=[]))
+    runner = Mock()
+
+    with patch("roost.plan_progress.PlanProgressReader.history") as history:
+        with _route_client(settings, registry, runner) as client:
+            response = client.get("/v1/status/history")
+
+    assert response.status_code == 200
+    assert response.json() == {"orders": [], "next_before": None, "more": False}
+    history.assert_not_called()
+
+
+@pytest.mark.parametrize("query", ["limit=0", "limit=51", "before=bad"])
+def test_history_route_validates_query_parameters(tmp_path: Path, query: str) -> None:
+    """Invalid cursors and page sizes are rejected by the HTTP boundary."""
+    settings = replace(_settings(tmp_path), models=())
+    registry = Mock(statuses=Mock(return_value=[]))
+    runner = Mock()
+
+    with _route_client(settings, registry, runner) as client:
+        response = client.get(f"/v1/status/history?{query}")
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("error", "status_code", "detail"),
+    [(ValueError("bad cursor"), 422, "invalid request"), (OSError("read failed"), 500, "internal error")],
+)
+def test_history_route_maps_reader_errors(tmp_path: Path, error: Exception, status_code: int, detail: str) -> None:
+    """History reader failures use the same safe public error responses."""
+    settings = replace(_settings(tmp_path), models=())
+    registry = Mock(statuses=Mock(return_value=[]))
+    runner = Mock()
+
+    with patch("roost.plan_progress.PlanProgressReader.history", side_effect=error):
+        with _route_client(settings, registry, runner) as client:
+            response = client.get("/v1/status/history")
+
+    assert response.status_code == status_code
+    assert response.json() == {"detail": detail}
+
+
+def test_status_reuses_reader_and_reads_clock_once_per_request(tmp_path: Path) -> None:
+    """Two requests share the median cache while each reads its own clock value."""
+    settings = replace(_settings(tmp_path), models=())
+    current_id = "20261231-040000"
+    progress = json.dumps(
+        {
+            "plan": "plan-x.md",
+            "updated": 1000,
+            "groups": [{"id": "35b", "state": "running", "step": "review", "round": 2, "started": 900, "ended": None}],
+        }
+    )
+    _write_status_order(settings, progress=progress)
+    historical_ids = _write_status_history(settings, (60, 120, 180, 240, 300))
+    registry = Mock(statuses=Mock(return_value=[]))
+    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=""))
+    clock = Mock(side_effect=[1000.0, 1001.0])
+    read_file = Mock(wraps=_read_file)
+
+    with patch("roost.plan_progress._read_file", new=read_file):
+        with _route_client(settings, registry, runner, clock=clock) as client:
+            first = client.get("/v1/status")
+            first_reads = [item.args[0].name for item in read_file.call_args_list if item.args[0].suffix == ".progress"]
+            read_file.reset_mock()
+            second = client.get("/v1/status")
+            second_reads = [
+                item.args[0].name for item in read_file.call_args_list if item.args[0].suffix == ".progress"
+            ]
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["request_time"] == 1000
+    assert second.json()["request_time"] == 1001
+    assert first.json()["plan_progress"]["order"]["groups"][0]["estimated_seconds"] == 180
+    assert second.json()["plan_progress"]["order"]["groups"][0]["estimated_seconds"] == 180
+    assert clock.call_count == 2
+    historical_reads = [name for name in first_reads if name != f"{current_id}.progress"]
+    assert sorted(historical_reads) == sorted(f"{order_id}.progress" for order_id in historical_ids)
+    assert second_reads == [f"{current_id}.progress"]
+
+
+def test_history_route_does_not_calculate_estimates(tmp_path: Path) -> None:
+    """History keeps its legacy shape and never invokes the estimate scan."""
+    settings = replace(_settings(tmp_path), models=())
+    order_id = "20261231-000000"
+    _write_history_order(settings, order_id)
+    queue = settings.bots_dir / "bot-planner" / "queue"
+    (queue / f"{order_id}.progress").write_text(
+        json.dumps(
+            {
+                "plan": "plan-x.md",
+                "updated": 2000,
+                "groups": [{"id": "35b", "state": "done", "round": 0, "started": 100, "ended": 200}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    registry = Mock(statuses=Mock(return_value=[]))
+
+    with patch("roost.plan_progress.PlanProgressReader._read_estimated_seconds") as estimate:
+        with _route_client(settings, registry, Mock()) as client:
+            response = client.get("/v1/status/history")
+
+    assert response.status_code == 200
+    order = response.json()["orders"][0]
+    assert "expected_end" not in order
+    assert ["estimated_seconds" in group for group in order["groups"]] == [False]
+    estimate.assert_not_called()
+
+
+def test_status_with_insufficient_estimates_keeps_legacy_shape(tmp_path: Path) -> None:
+    """Four historical actions do not add optional fields to the status response."""
+    settings = replace(_settings(tmp_path), models=())
+    progress = json.dumps(
+        {
+            "plan": "plan-x.md",
+            "updated": 1000,
+            "groups": [{"id": "35b", "state": "running", "step": "review", "round": 2, "started": 900, "ended": None}],
+        }
+    )
+    _write_status_order(settings, progress=progress)
+    _write_status_history(settings, (60, 120, 180, 240))
+    registry = Mock(statuses=Mock(return_value=[]))
+    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=""))
+
+    with _route_client(settings, registry, runner, clock=lambda: 1000.0) as client:
+        response = client.get("/v1/status")
+
+    assert response.status_code == 200
+    order = response.json()["plan_progress"]["order"]
+    assert "expected_end" not in order
+    assert "estimated_seconds" not in order["groups"][0]

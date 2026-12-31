@@ -38,7 +38,16 @@ data class PlanOrder(
     val state: String? = null,
     val groups: List<PlanGroup> = emptyList(),
     @SerialName("name") val name: String? = null,
-    @SerialName("started") val started: Long? = null
+    @SerialName("started") val started: Long? = null,
+    @SerialName("duration_seconds") val durationSeconds: Long? = null,
+    @SerialName("expected_end") val expectedEnd: Double? = null
+)
+
+@Serializable
+data class PlanHistoryPage(
+    val orders: List<PlanOrder> = emptyList(),
+    @SerialName("next_before") val nextBefore: String? = null,
+    val more: Boolean = false
 )
 
 @Serializable
@@ -51,7 +60,8 @@ data class PlanGroup(
     @SerialName("elapsed_seconds") val elapsedSeconds: Long? = null,
     @SerialName("started") val started: Long? = null,
     @SerialName("ended") val ended: Long? = null,
-    @SerialName("duration_seconds") val durationSeconds: Long? = null
+    @SerialName("duration_seconds") val durationSeconds: Long? = null,
+    @SerialName("estimated_seconds") val estimatedSeconds: Double? = null
 )
 
 @Serializable
@@ -93,6 +103,12 @@ private val statusJson = Json { ignoreUnknownKeys = true }
 
 fun parseStatus(body: String): ServerStatus? = try {
     statusJson.decodeFromString(ServerStatus.serializer(), body)
+} catch (_: IllegalArgumentException) {
+    null
+}
+
+fun parsePlanHistory(body: String): PlanHistoryPage? = try {
+    statusJson.decodeFromString(PlanHistoryPage.serializer(), body)
 } catch (_: IllegalArgumentException) {
     null
 }

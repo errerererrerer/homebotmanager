@@ -22,15 +22,18 @@ from roost.chat import ChatRequest, ChatService, FinishedChat, create_router
 from roost.config import DEFAULT_BOTS, BotConfig, Settings
 from roost.conversations import load_conversation, load_message_job, save_conversation
 from roost.jobs import JobManager
+from roost.response_stats import ResponseStore
+from roost.response_summary import ResponseStatsReader
 from roost.security import DEVICE_HEADER
 
 
-def _service(tmp_path: Path, ask: Mock | None = None) -> ChatService:
+def _service(tmp_path: Path, ask: Mock | None = None, response_stats: ResponseStatsReader | None = None) -> ChatService:
     """Build a chat service with isolated jobs and injected dependencies."""
     return ChatService(
         JobManager(),
         Mock() if ask is None else ask,
         tmp_path / "state",
+        response_stats=response_stats,
     )
 
 
@@ -121,7 +124,14 @@ def test_start_submits_the_combined_owner(tmp_path: Path) -> None:
     jobs.submit.return_value = "job-id"
     service = ChatService(jobs, Mock(), tmp_path / "state")
 
-    assert list(inspect.signature(ChatService).parameters) == ["jobs", "ask", "state_dir", "audit", "bots"]
+    assert list(inspect.signature(ChatService).parameters) == [
+        "jobs",
+        "ask",
+        "state_dir",
+        "audit",
+        "bots",
+        "response_stats",
+    ]
     assert service.start("phone", "bot-coder", ChatRequest(message="hello")) == "job-id"
     assert jobs.submit.call_args.args[0] == "phone/bot-coder"
     assert callable(jobs.submit.call_args.args[1])
@@ -809,3 +819,128 @@ def test_finished_isolates_devices_and_deduplicates_message_ids(tmp_path: Path) 
 
     assert service.finished("phone") == {"bot-coder": [FinishedChat(phone_id, "answer")]}
     assert service.finished("other-phone") == {"bot-coder": [FinishedChat(other_id, "answer")]}
+
+
+def _real_response_reader(
+    tmp_path: Path, start: float, end: float, data: tuple[tuple[int, float], ...]
+) -> ResponseStatsReader:
+    """Build a real reader with one response and its request measurements."""
+    store = ResponseStore(tmp_path / "response-state")
+    row = {"bot": "bot-coder", "turn_id": 7}
+    turn = {**row, "conversation_id": "session", "started": start, "ended": end, "request_count": len(data)}
+    assert store.add_turns([turn])
+    rows = [
+        {**row, "started": start + index, "output_tokens": tokens, "writing_seconds": writing}
+        for index, (tokens, writing) in enumerate(data)
+    ]
+    assert store.add_requests(rows)
+    return ResponseStatsReader(tmp_path / "bots", store, lambda: None)
+
+
+def test_chat_done_result_includes_ready_response_stats(tmp_path: Path) -> None:
+    """A finished worker stores ready response statistics without another HTTP read."""
+    response_stats = Mock()
+    response_stats.chat.return_value = {"output_tokens": 400, "tok_s": 200.0, "response_s": 3.0}
+    ask = Mock(return_value=BotReply(text="answer", session_id="session"))
+    service = _service(tmp_path, ask, response_stats=response_stats)
+
+    with patch("roost.chat.time.time", return_value=1000.0):
+        job_id = service.start("phone", "bot-coder", ChatRequest(message="hello"))
+        result = _wait_result(service, "phone", "bot-coder", job_id, "done")
+
+    expected_stats = {"output_tokens": 400, "tok_s": 200.0, "response_s": 3.0}
+    assert result == {"status": "done", "text": "answer", "stats": expected_stats}
+    response_stats.collect_now.assert_called_once_with()
+    response_stats.chat.assert_called_once_with("bot-coder", "session", 1000.0)
+
+
+def test_chat_done_result_aggregates_real_response_stats(tmp_path: Path) -> None:
+    """A real reader sums tokens and writing time across all response requests."""
+    response_started = 990.0
+    response_ended = 1003.0
+    reader = _real_response_reader(tmp_path, response_started, response_ended, ((100, 2), (200, 4), (100, 1)))
+    ask = Mock(return_value=BotReply(text="answer", session_id="session"))
+    service = _service(tmp_path, ask, response_stats=reader)
+
+    with patch("roost.chat.time.time", return_value=1000.0):
+        job_id = service.start("phone", "bot-coder", ChatRequest(message="hello"))
+        result = _wait_result(service, "phone", "bot-coder", job_id, "done")
+
+    expected_stats = {"output_tokens": 400, "tok_s": 400 / 7, "response_s": response_ended - response_started}
+    assert result == {"status": "done", "text": "answer", "stats": expected_stats}
+
+
+@pytest.mark.parametrize("ended_delta", [-1.0, 0.0], ids=["before", "equal"])
+def test_chat_excludes_earlier_response_at_or_before_task_start(tmp_path: Path, ended_delta: float) -> None:
+    """An earlier response at or before task start is not combined with the newer response."""
+    task_started = 1000.0
+    response_started = task_started - 10.0
+    response_ended = task_started + ended_delta
+    reader = _real_response_reader(tmp_path, response_started, response_ended, ((100, 2),))
+    older_expected = {"output_tokens": 100, "tok_s": 50.0, "response_s": response_ended - response_started}
+    assert reader.chat("bot-coder", "session", response_started - 1.0) == older_expected
+
+    newer_started = task_started + 1.0
+    newer_ended = task_started + 5.0
+    newer_turn = {
+        "bot": "bot-coder",
+        "turn_id": 8,
+        "conversation_id": "session",
+        "started": newer_started,
+        "ended": newer_ended,
+        "request_count": 1,
+    }
+    assert reader.store.add_turns([newer_turn])
+    assert reader.store.add_requests(
+        [
+            {
+                "bot": "bot-coder",
+                "turn_id": 8,
+                "started": newer_started,
+                "output_tokens": 300,
+                "writing_seconds": 4.0,
+            }
+        ]
+    )
+    expected = {"output_tokens": 300, "tok_s": 75.0, "response_s": newer_ended - newer_started}
+    assert reader.chat("bot-coder", "session", task_started) == expected
+    ask = Mock(return_value=BotReply(text="answer", session_id="session"))
+    service = _service(tmp_path, ask, response_stats=reader)
+
+    with patch("roost.chat.time.time", return_value=task_started):
+        job_id = service.start("phone", "bot-coder", ChatRequest(message="hello"))
+        result = _wait_result(service, "phone", "bot-coder", job_id, "done")
+
+    assert result == {"status": "done", "text": "answer", "stats": expected}
+
+
+@pytest.mark.parametrize("mode", ["missing", "error"])
+def test_chat_omits_stats_when_measurements_are_unavailable(tmp_path: Path, mode: str) -> None:
+    """Missing measurements and reader errors never fail an otherwise done chat."""
+    response_stats = Mock()
+    if mode == "error":
+        response_stats.chat.side_effect = OSError("private reader detail")
+    else:
+        response_stats.chat.return_value = {"output_tokens": None, "tok_s": None, "response_s": None}
+    ask = Mock(return_value=BotReply(text="answer", session_id="session"))
+    service = _service(tmp_path, ask, response_stats=response_stats)
+
+    job_id = service.start("phone", "bot-coder", ChatRequest(message="hello"))
+    result = _wait_result(service, "phone", "bot-coder", job_id, "done")
+
+    assert result == {"status": "done", "text": "answer"}
+    response_stats.collect_now.assert_called_once_with()
+    response_stats.chat.assert_called_once()
+
+
+def test_chat_failed_job_does_not_read_response_stats(tmp_path: Path) -> None:
+    """A failed answer has no statistics refresh or stats field."""
+    response_stats = Mock()
+    service = _service(tmp_path, Mock(side_effect=BotError("bot error")), response_stats=response_stats)
+
+    job_id = service.start("phone", "bot-coder", ChatRequest(message="hello"))
+    result = _wait_result(service, "phone", "bot-coder", job_id, "failed")
+
+    assert result == {"status": "failed", "detail": "bot error"}
+    response_stats.collect_now.assert_not_called()
+    response_stats.chat.assert_not_called()

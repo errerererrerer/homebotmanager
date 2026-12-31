@@ -46,6 +46,33 @@ class TranslationResourcesTest {
         }
     }
 
+    @Test
+    fun planHistoryResourcesExistInBothLanguages() {
+        val english = readTranslation(File(resourceRoot, "values"))
+        val polish = readTranslation(File(resourceRoot, "values-pl"))
+        val expectedKeys = setOf(
+            "plan_history_back",
+            "plan_history_empty",
+            "plan_history_error",
+            "plan_history_open",
+            "plan_history_rejected",
+            "plan_history_retry",
+            "plan_history_title",
+            "plan_history_unavailable"
+        )
+
+        assertEquals(
+            expectedKeys,
+            english.keys.filter { it.startsWith("plan_history_") }.toSet()
+        )
+        assertEquals(
+            expectedKeys,
+            polish.keys.filter { it.startsWith("plan_history_") }.toSet()
+        )
+        assertEquals("rejected", english.getValue("plan_history_rejected"))
+        assertEquals(english.keys, polish.keys)
+    }
+
     private fun translationDirectories(): List<File> =
         requireNotNull(resourceRoot.listFiles()) { "Missing resource directory" }
             .filter { it.isDirectory && (it.name == "values" || it.name.startsWith("values-")) }

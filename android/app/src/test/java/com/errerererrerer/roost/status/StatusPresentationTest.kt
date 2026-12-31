@@ -1,5 +1,6 @@
 package com.errerererrerer.roost.status
 
+import com.errerererrerer.roost.DurationParts
 import com.errerererrerer.roost.R
 import java.time.Instant
 import java.time.ZoneId
@@ -21,14 +22,16 @@ class StatusPresentationTest {
         state: String? = "running",
         groups: List<PlanGroup> = emptyList(),
         name: String? = null,
-        started: Long? = null
+        started: Long? = null,
+        expectedEnd: Double? = null
     ) = PlanOrder(
         id = "20261231-040000",
         plan = "plan-x.md",
         state = state,
         groups = groups,
         name = name,
-        started = started
+        started = started,
+        expectedEnd = expectedEnd
     )
 
     private fun group(
@@ -39,7 +42,8 @@ class StatusPresentationTest {
         elapsed: Long? = null,
         started: Long? = null,
         ended: Long? = null,
-        duration: Long? = null
+        duration: Long? = null,
+        estimate: Double? = null
     ) = PlanGroup(
         id = id,
         title = "Title $id",
@@ -49,7 +53,8 @@ class StatusPresentationTest {
         elapsedSeconds = elapsed,
         started = started,
         ended = ended,
-        durationSeconds = duration
+        durationSeconds = duration,
+        estimatedSeconds = estimate
     )
 
     @Test
@@ -249,5 +254,106 @@ class StatusPresentationTest {
         assertEquals(250L, groupDurationSeconds(stoppedWithDuration, requestTime = 1000, elapsedSinceResponseSeconds = 50))
         assertEquals(null, groupDurationSeconds(waiting, requestTime = 1000, elapsedSinceResponseSeconds = 50))
         assertEquals(null, groupDurationSeconds(group("old", state = "running"), requestTime = 1000))
+    }
+
+    @Test
+    fun visibleRoundOnlyShowsPositiveRounds() {
+        assertEquals(null, visibleRound(null))
+        assertEquals(null, visibleRound(0))
+        assertEquals(null, visibleRound(-1))
+        assertEquals(1, visibleRound(1))
+        assertEquals(2, visibleRound(2))
+    }
+
+    @Test
+    fun statusBelowNameStartsAtLargeFontScale() {
+        assertEquals(false, statusBelowName(1.29f))
+        assertEquals(true, statusBelowName(1.3f))
+        assertEquals(true, statusBelowName(2.0f))
+    }
+
+    @Test
+    fun estimateDurationIsVisibleOnlyForPositiveRunningAndWaitingGroups() {
+        val running = group("run", state = "running", estimate = 840.5)
+        val waiting = group("wait", state = "waiting", estimate = 5400.0)
+
+        assertEquals(DurationParts(0, 0, 14), planEstimateDuration(true, running))
+        assertEquals(DurationParts(0, 1, 30), planEstimateDuration(true, waiting))
+        assertEquals(
+            DurationParts(0, 0, 2),
+            planEstimateDuration(true, group("round", state = "running", estimate = 90.0))
+        )
+        for (state in listOf("done", "rejected", "stopped")) {
+            assertEquals(
+                null,
+                planEstimateDuration(true, group("finished", state = state, estimate = 840.5))
+            )
+        }
+        assertEquals(null, planEstimateDuration(false, running))
+        assertEquals(null, planEstimateDuration(true, running.copy(estimatedSeconds = null)))
+        assertEquals(null, planEstimateDuration(true, running.copy(estimatedSeconds = 0.0)))
+        assertEquals(null, planEstimateDuration(true, running.copy(estimatedSeconds = -1.0)))
+        assertEquals(null, planEstimateDuration(true, running.copy(state = null)))
+    }
+
+    @Test
+    fun expectedEndRoundsUpToFiveMinutesAndKeepsExactMultiples() {
+        val requestTime = Instant.parse("2026-01-01T12:00:00Z").epochSecond
+        val twelveOne = Instant.parse("2026-01-01T12:01:00Z").epochSecond.toDouble()
+        val twelveFive = Instant.parse("2026-01-01T12:05:00Z").epochSecond
+        val running = order(state = "running")
+
+        assertEquals(
+            ExpectedEndPresentation(twelveFive, includeDate = false),
+            planExpectedEnd(
+                true,
+                running.copy(expectedEnd = twelveOne + 0.5),
+                requestTime,
+                ZoneId.of("UTC")
+            )
+        )
+        assertEquals(
+            ExpectedEndPresentation(twelveFive, includeDate = false),
+            planExpectedEnd(
+                true,
+                running.copy(expectedEnd = twelveFive.toDouble()),
+                requestTime,
+                ZoneId.of("UTC")
+            )
+        )
+    }
+
+    @Test
+    fun expectedEndDateDecisionUsesThePhoneZone() {
+        val requestTime = Instant.parse("2026-01-01T23:58:00Z").epochSecond
+        val expectedEnd = Instant.parse("2026-01-02T00:01:00Z").epochSecond.toDouble()
+        val roundedEnd = Instant.parse("2026-01-02T00:05:00Z").epochSecond
+        val running = order(state = "running", expectedEnd = expectedEnd)
+
+        assertEquals(
+            ExpectedEndPresentation(roundedEnd, includeDate = true),
+            planExpectedEnd(true, running, requestTime, ZoneId.of("UTC"))
+        )
+        assertEquals(
+            ExpectedEndPresentation(roundedEnd, includeDate = false),
+            planExpectedEnd(true, running, requestTime, ZoneId.of("Europe/Warsaw"))
+        )
+    }
+
+    @Test
+    fun expectedEndIsHiddenForHistoryFinishedOrderAndMissingValues() {
+        val requestTime = Instant.parse("2026-01-01T12:00:00Z").epochSecond
+        val expectedEnd = Instant.parse("2026-01-01T12:05:00Z").epochSecond.toDouble()
+        val running = order(state = "running", expectedEnd = expectedEnd)
+
+        assertEquals(null, planExpectedEnd(false, running, requestTime, ZoneId.of("UTC")))
+        assertEquals(
+            null,
+            planExpectedEnd(true, running.copy(state = "done"), requestTime, ZoneId.of("UTC"))
+        )
+        assertEquals(null, planExpectedEnd(true, running, null, ZoneId.of("UTC")))
+        assertEquals(null, planExpectedEnd(true, running.copy(expectedEnd = null), requestTime, ZoneId.of("UTC")))
+        assertEquals(null, planExpectedEnd(true, running.copy(expectedEnd = 0.0), requestTime, ZoneId.of("UTC")))
+        assertEquals(null, planExpectedEnd(true, running.copy(expectedEnd = -1.0), requestTime, ZoneId.of("UTC")))
     }
 }

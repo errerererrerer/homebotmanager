@@ -1,5 +1,6 @@
 package com.errerererrerer.roost.usage
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -31,6 +33,40 @@ import com.errerererrerer.roost.durationParts
 import com.errerererrerer.roost.status.StatusError
 import java.time.ZoneId
 import java.util.Locale
+
+internal data class HourlySpeedPoint(val index: Int, val value: Double)
+
+internal fun hourlySpeedPoints(hourly: List<HourlyResponse>): List<HourlySpeedPoint> =
+    hourly.mapIndexedNotNull { index, item ->
+        item.tokS?.let { value -> HourlySpeedPoint(index = index, value = value) }
+    }
+
+internal fun responseSinceText(since: Double?, locale: Locale, zone: ZoneId): String? =
+    since?.let { formatDate(it.toLong(), locale, zone) }
+
+internal data class UsageMetric(val text: Int, val value: Double)
+
+internal fun speedMetrics(stats: ResponseStats): List<UsageMetric> = buildList {
+    stats.lastHour?.let { add(UsageMetric(R.string.usage_last_hour, it)) }
+    stats.last24h?.let { add(UsageMetric(R.string.usage_last_24h, it)) }
+    stats.last7d?.let { add(UsageMetric(R.string.usage_last_7d, it)) }
+    stats.max7d?.let { add(UsageMetric(R.string.usage_max_7d, it)) }
+}
+
+internal fun responseMetrics(stats: ResponseStats?, period: UsagePeriod): List<UsageMetric> {
+    val responsePeriod = stats?.period(period) ?: return emptyList()
+    return buildList {
+        responsePeriod.tokensPerResponse?.let {
+            add(UsageMetric(R.string.usage_tokens_per_response, it))
+        }
+        responsePeriod.tokensPerConversation?.let {
+            add(UsageMetric(R.string.usage_tokens_per_conversation, it))
+        }
+        responsePeriod.tokS?.let { add(UsageMetric(R.string.usage_tok_s, it)) }
+        responsePeriod.ttftS?.let { add(UsageMetric(R.string.usage_ttft_s, it)) }
+        responsePeriod.responseS?.let { add(UsageMetric(R.string.usage_response_s, it)) }
+    }
+}
 
 @Composable
 fun UsageScreen(
@@ -58,11 +94,19 @@ fun UsageScreen(
             RamSection(usage.memory, locale)
             GpuCards(usage.gpuCards(), locale)
             PowerSection(usage.cpu?.watts, usage.plug, locale)
+            val periods = usage.tokens.periods()
+            val effectivePeriod = if (period.value in periods) period.value else periods.last()
             TokensSection(
                 tokens = usage.tokens,
                 modelSpeed = usage.modelSpeed,
-                period = period.value,
+                period = effectivePeriod,
                 onPeriodChange = { period.value = it },
+                locale = locale,
+                botLabels = botLabels
+            )
+            ResponseStatsSection(
+                stats = usage.responseStats,
+                period = effectivePeriod,
                 locale = locale,
                 botLabels = botLabels
             )
@@ -403,6 +447,120 @@ private fun TokensSection(
                 text = stringResource(R.string.usage_tokens_warning),
                 style = MaterialTheme.typography.bodySmall
             )
+        }
+    }
+}
+
+@Composable
+private fun ResponseStatsSection(
+    stats: ResponseStats?,
+    period: UsagePeriod,
+    locale: Locale,
+    botLabels: Map<String, String>
+) {
+    if (stats == null) return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(R.string.usage_response_stats),
+            style = MaterialTheme.typography.titleMedium
+        )
+        for (metric in speedMetrics(stats)) {
+            Text(
+                text = stringResource(metric.text, formatNumber(metric.value, locale)),
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        if (stats.hourly.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.usage_hourly_speed),
+                style = MaterialTheme.typography.titleSmall
+            )
+            HourlySpeedChart(stats.hourly)
+        }
+        val responsePeriod = stats.period(period)
+        if (responsePeriod != null) {
+            for (metric in responseMetrics(stats, period)) {
+                Text(
+                    text = stringResource(metric.text, formatNumber(metric.value, locale)),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            val since = responseSinceText(responsePeriod.since, locale, ZoneId.systemDefault())
+            if (since != null) {
+                Text(
+                    text = stringResource(R.string.usage_response_since, since),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            val bots = responsePeriod.bots.filter { it.bot != null }
+            if (bots.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.usage_response_bots),
+                    style = MaterialTheme.typography.titleSmall
+                )
+                for (bot in bots) {
+                    val name = bot.bot ?: continue
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(text = botLabels[name] ?: name, style = MaterialTheme.typography.titleSmall)
+                        bot.outputTokens?.let {
+                            Text(
+                                text = stringResource(
+                                    R.string.usage_bot_output_tokens,
+                                    compactCount(it, locale)
+                                ),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        bot.responseCount?.let {
+                            Text(
+                                text = stringResource(R.string.usage_bot_response_count, it),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        bot.tokensPerResponse?.let {
+                            Text(
+                                text = stringResource(
+                                    R.string.usage_bot_tokens_per_response,
+                                    formatNumber(it, locale)
+                                ),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HourlySpeedChart(hourly: List<HourlyResponse>) {
+    val points = hourlySpeedPoints(hourly)
+    val lineColor = MaterialTheme.colorScheme.primary
+    Canvas(
+        modifier = Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 4.dp)
+    ) {
+        if (points.isEmpty()) return@Canvas
+        val maxValue = points.maxOf { it.value }.coerceAtLeast(1.0)
+        val divisions = (hourly.size - 1).coerceAtLeast(1).toFloat()
+        var previous: Offset? = null
+        var previousIndex = -1
+        for (point in points) {
+            val x = point.index.toFloat() * size.width / divisions
+            val ratio = (point.value / maxValue).coerceIn(0.0, 1.0).toFloat()
+            val current = Offset(x, size.height - ratio * size.height)
+            val prior = previous
+            if (prior != null && previousIndex + 1 == point.index) {
+                drawLine(
+                    color = lineColor,
+                    start = prior,
+                    end = current,
+                    strokeWidth = 2.dp.toPx()
+                )
+            }
+            drawCircle(color = lineColor, center = current, radius = 2.dp.toPx())
+            previous = current
+            previousIndex = point.index
         }
     }
 }

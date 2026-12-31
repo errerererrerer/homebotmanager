@@ -152,6 +152,7 @@ def test_usage_route_returns_the_complete_response(tmp_path: Path) -> None:
         "cpu_temperature_c": 61.5,
         "model_speed": None,
         "uptime_seconds": 123,
+        "response_stats": None,
     }
     assert day_start.call_args_list == [call(_NOW), call(_NOW, days_back=6), call(_NOW, days_back=29)]
     assert tokens.call_args_list == [
@@ -546,3 +547,49 @@ def test_usage_request_without_signature_is_unauthorized(tmp_path: Path) -> None
 
     assert (response.status_code, response.json()) == (401, {"detail": "unauthorized"})
     collect.assert_not_called()
+
+
+def test_collect_usage_without_response_store_adds_null_stats(tmp_path: Path) -> None:
+    """The new optional statistics field is null when no response store is injected."""
+    with (
+        patch("roost.usage._safe_read", return_value=None),
+        patch("roost.usage.read_model_speed", return_value=None),
+    ):
+        result = collect_usage(_dependencies(tmp_path))
+
+    assert result["response_stats"] is None
+    assert result["uptime_seconds"] is None
+
+
+def test_collect_usage_includes_injected_response_stats(tmp_path: Path) -> None:
+    """An injected response reader supplies the optional statistics object."""
+    reader = Mock()
+    expected = {"today": {"output_tokens": 42}, "hourly": []}
+    reader.read.return_value = expected
+    dependencies = replace(_dependencies(tmp_path), response_stats=reader)
+
+    with (
+        patch("roost.usage._safe_read", return_value=None),
+        patch("roost.usage.read_model_speed", return_value=None),
+    ):
+        result = collect_usage(dependencies)
+
+    assert result["response_stats"] == expected
+    reader.read.assert_called_once_with()
+
+
+def test_collect_usage_contains_response_stats_errors(tmp_path: Path) -> None:
+    """A store failure produces null without changing the other usage fields."""
+    reader = Mock()
+    reader.read.side_effect = sqlite3.Error("private database")
+    dependencies = replace(_dependencies(tmp_path), response_stats=reader)
+
+    with (
+        patch("roost.usage._safe_read", return_value=None),
+        patch("roost.usage.read_model_speed", return_value=None),
+    ):
+        result = collect_usage(dependencies)
+
+    assert result["response_stats"] is None
+    assert result["uptime_seconds"] is None
+    assert "private database" not in str(result)

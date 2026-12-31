@@ -18,8 +18,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.errerererrerer.roost.R
 import com.errerererrerer.roost.durationParts
@@ -32,33 +34,82 @@ import kotlinx.coroutines.delay
 fun PlanProgressCard(
     progress: PlanProgress,
     requestTime: Long? = null,
-    modifier: Modifier = Modifier
+    history: Boolean = false,
+    modifier: Modifier = Modifier,
+    showEstimates: Boolean = false
 ) {
-    val responseElapsedRealtime = remember(progress, requestTime) {
-        SystemClock.elapsedRealtime()
+    val responseElapsedRealtime = remember(progress, requestTime, history) {
+        if (history) 0L else SystemClock.elapsedRealtime()
     }
-    var elapsedSinceResponseSeconds by remember(responseElapsedRealtime) {
+    var elapsedSinceResponseSeconds by remember(responseElapsedRealtime, history) {
         mutableLongStateOf(0L)
     }
-    LaunchedEffect(responseElapsedRealtime) {
-        while (true) {
-            delay(1000L)
-            elapsedSinceResponseSeconds =
-                ((SystemClock.elapsedRealtime() - responseElapsedRealtime) / 1000L)
-                    .coerceAtLeast(0L)
+    LaunchedEffect(responseElapsedRealtime, history) {
+        if (!history) {
+            while (true) {
+                delay(1000L)
+                elapsedSinceResponseSeconds =
+                    ((SystemClock.elapsedRealtime() - responseElapsedRealtime) / 1000L)
+                        .coerceAtLeast(0L)
+            }
         }
     }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(text = planNowText(progress), style = MaterialTheme.typography.bodyMedium)
+        if (!history) {
+            Text(text = planNowText(progress), style = MaterialTheme.typography.bodyMedium)
+        }
         val order = progress.order
         if (order != null) {
-            PlanOrderCard(order, requestTime, elapsedSinceResponseSeconds)
+            PlanOrderCard(order, requestTime, elapsedSinceResponseSeconds, showEstimates && !history)
         }
-        progress.waiting.forEach { waiting ->
-            PlanWaitingRow(waiting)
+        if (!history) {
+            progress.waiting.forEach { waiting ->
+                PlanWaitingRow(waiting)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PlanNameStatusRow(
+    name: String,
+    status: String?,
+    statusColor: Color? = null,
+    nameStyle: TextStyle = MaterialTheme.typography.bodyMedium,
+    modifier: Modifier = Modifier
+) {
+    val fontScale = LocalConfiguration.current.fontScale
+    if (statusBelowName(fontScale)) {
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(text = name, style = nameStyle)
+            if (status != null) {
+                Text(
+                    text = status,
+                    color = statusColor ?: Color.Unspecified,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(text = name, modifier = Modifier.weight(1f), style = nameStyle)
+            if (status != null) {
+                Text(
+                    text = status,
+                    color = statusColor ?: Color.Unspecified,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
         }
     }
 }
@@ -70,9 +121,9 @@ private fun planNowText(progress: PlanProgress): String {
     if (group != null && order != null) {
         val step = groupStepText(group.step)?.let { stringResource(it) }
         if (step != null) {
-            val round = group.round
+            val round = visibleRound(group.round)
             val label = planNowGroupLabel(group, order)
-            return if (round != null && round > 0) {
+            return if (round != null) {
                 stringResource(R.string.plan_now_group_round, label, step, round)
             } else {
                 stringResource(R.string.plan_now_group, label, step)
@@ -90,7 +141,8 @@ private fun planNowText(progress: PlanProgress): String {
 private fun PlanOrderCard(
     order: PlanOrder,
     requestTime: Long?,
-    elapsedSinceResponseSeconds: Long
+    elapsedSinceResponseSeconds: Long,
+    showEstimates: Boolean
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val zone = ZoneId.systemDefault()
@@ -99,29 +151,22 @@ private fun PlanOrderCard(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = planDisplayName(order),
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium
-                )
-                if (!order.name.isNullOrEmpty()) {
-                    order.started?.let { started ->
-                        Text(
-                            text = formatDateText(started, locale, zone),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
+            val headerStatus = if (!order.name.isNullOrEmpty()) {
+                order.started?.let { started -> formatDateText(started, locale, zone) }
+            } else {
+                null
+            }
+            PlanNameStatusRow(
+                name = planDisplayName(order),
+                status = headerStatus,
+                nameStyle = MaterialTheme.typography.titleMedium
+            )
+            PlanExpectedEndRow(order, requestTime, showEstimates, zone)
+            planHistoryResult(order)?.let { result ->
+                Text(text = stringResource(result), style = MaterialTheme.typography.bodySmall)
             }
             val hasGroupStates = order.groups.any { it.state != null }
             if (hasGroupStates) {
-                orderResultText(order.state)?.let { result ->
-                    Text(text = stringResource(result), style = MaterialTheme.typography.bodySmall)
-                }
                 LinearProgressIndicator(
                     progress = { planFraction(order) },
                     modifier = Modifier.fillMaxWidth()
@@ -144,7 +189,8 @@ private fun PlanOrderCard(
                     group = group,
                     order = order,
                     requestTime = requestTime,
-                    elapsedSinceResponseSeconds = elapsedSinceResponseSeconds
+                    elapsedSinceResponseSeconds = elapsedSinceResponseSeconds,
+                    showEstimates = showEstimates
                 )
             }
         }
@@ -152,39 +198,53 @@ private fun PlanOrderCard(
 }
 
 @Composable
+private fun PlanExpectedEndRow(
+    order: PlanOrder,
+    requestTime: Long?,
+    showEstimates: Boolean,
+    zone: ZoneId
+) {
+    val end = planExpectedEnd(showEstimates, order, requestTime, zone) ?: return
+    val locale = LocalConfiguration.current.locales[0]
+    val time = formatTimeText(end.epochSeconds, locale, zone)
+    val text = if (end.includeDate) {
+        stringResource(
+            R.string.plan_expected_end_date,
+            time,
+            formatDateText(end.epochSeconds, locale, zone)
+        )
+    } else {
+        stringResource(R.string.plan_expected_end, time)
+    }
+    Text(text = text, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
 private fun PlanGroupRow(
     group: PlanGroup,
     order: PlanOrder,
     requestTime: Long?,
-    elapsedSinceResponseSeconds: Long
+    elapsedSinceResponseSeconds: Long,
+    showEstimates: Boolean
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val zone = ZoneId.systemDefault()
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                if (order.name.isNullOrEmpty()) {
-                    Text(text = group.id, style = MaterialTheme.typography.labelSmall)
-                }
-                Text(text = group.title, style = MaterialTheme.typography.bodyMedium)
-            }
-            val stateResource = groupStateText(group.state)
-            if (stateResource != null) {
-                Text(
-                    text = stringResource(stateResource),
-                    color = when (group.state) {
-                        "done" -> MaterialTheme.colorScheme.primary
-                        "running" -> MaterialTheme.colorScheme.tertiary
-                        "rejected", "stopped" -> MaterialTheme.colorScheme.error
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
+        if (order.name.isNullOrEmpty()) {
+            Text(text = group.id, style = MaterialTheme.typography.labelSmall)
         }
+        val stateResource = groupStateText(group.state)
+        PlanNameStatusRow(
+            name = group.title,
+            status = stateResource?.let { stringResource(it) },
+            statusColor = when (group.state) {
+                "done" -> MaterialTheme.colorScheme.primary
+                "running" -> MaterialTheme.colorScheme.tertiary
+                "rejected", "stopped" -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            nameStyle = MaterialTheme.typography.bodyMedium
+        )
         val started = group.started
         if (started != null && group.state != "waiting") {
             Text(
@@ -203,6 +263,7 @@ private fun PlanGroupRow(
             requestTime = requestTime,
             elapsedSinceResponseSeconds = elapsedSinceResponseSeconds
         )
+        PlanGroupEstimate(group, showEstimates)
     }
 }
 
@@ -212,7 +273,7 @@ private fun PlanGroupProgress(group: PlanGroup) {
     if (step != null) {
         Text(text = step, style = MaterialTheme.typography.bodySmall)
     }
-    val round = group.round
+    val round = visibleRound(group.round)
     if (round != null) {
         Text(
             text = stringResource(R.string.plan_round, round),
@@ -233,40 +294,49 @@ private fun PlanGroupDuration(
         elapsedSinceResponseSeconds = elapsedSinceResponseSeconds
     )
     if (seconds != null) {
-        val parts = durationParts(seconds, includeDays = false)
-        val text = if (parts.hours > 0L) {
-            stringResource(
-                R.string.plan_duration_hours_minutes,
-                parts.hours,
-                parts.minutes
-            )
-        } else {
-            stringResource(R.string.plan_duration_minutes, parts.minutes)
-        }
-        Text(text = text, style = MaterialTheme.typography.bodySmall)
+        Text(text = planDurationText(seconds), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun PlanGroupEstimate(group: PlanGroup, showEstimates: Boolean) {
+    val parts = planEstimateDuration(showEstimates, group) ?: return
+    val text = if (parts.hours > 0L) {
+        stringResource(
+            R.string.plan_estimate_hours_minutes,
+            parts.hours,
+            parts.minutes
+        )
+    } else {
+        stringResource(R.string.plan_estimate_minutes, parts.minutes)
+    }
+    Text(text = text, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+internal fun planDurationText(seconds: Long): String {
+    val parts = durationParts(seconds, includeDays = false)
+    return if (parts.hours > 0L) {
+        stringResource(
+            R.string.plan_duration_hours_minutes,
+            parts.hours,
+            parts.minutes
+        )
+    } else {
+        stringResource(R.string.plan_duration_minutes, parts.minutes)
     }
 }
 
 @Composable
 private fun PlanWaitingRow(waiting: WaitingOrder) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = waitingDisplayName(waiting),
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium
-        )
-        val reason = if (waiting.reason == "approval") {
-            R.string.plan_waiting_approval
-        } else {
-            R.string.plan_waiting_queue
-        }
-        Text(
-            text = stringResource(reason),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall
-        )
+    val reason = if (waiting.reason == "approval") {
+        R.string.plan_waiting_approval
+    } else {
+        R.string.plan_waiting_queue
     }
+    PlanNameStatusRow(
+        name = waitingDisplayName(waiting),
+        status = stringResource(reason),
+        statusColor = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }

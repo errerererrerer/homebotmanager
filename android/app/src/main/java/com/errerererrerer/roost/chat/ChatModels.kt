@@ -26,6 +26,13 @@ enum class Origin {
 data class ChatFile(val id: String, val name: String, val size: Long)
 
 @Serializable
+data class MessageStats(
+    @SerialName("output_tokens") val outputTokens: Long? = null,
+    @SerialName("tok_s") val tokS: Double? = null,
+    @SerialName("response_s") val responseS: Double? = null
+)
+
+@Serializable
 data class QueuedMessage(
     val text: String,
     val files: List<ChatFile> = emptyList()
@@ -46,7 +53,8 @@ data class ChatMessage(
     val text: String,
     val origin: Origin = Origin.APP,
     val time: Long? = null,
-    val files: List<ChatFile> = emptyList()
+    val files: List<ChatFile> = emptyList(),
+    val stats: MessageStats? = null
 )
 
 @Serializable
@@ -71,7 +79,8 @@ data class RemotePage(
 private data class RemoteMessageDto(
     val author: String,
     val text: String,
-    val time: Long? = null
+    val time: Long? = null,
+    val stats: MessageStats? = null
 )
 
 @Serializable
@@ -118,7 +127,8 @@ fun decodeConversation(text: String): Conversation? = try {
 data class ChatJob(
     val status: String,
     val text: String? = null,
-    val detail: String? = null
+    val detail: String? = null,
+    val stats: MessageStats? = null
 )
 
 private val chatJson = Json { ignoreUnknownKeys = true }
@@ -133,7 +143,13 @@ fun parseRemotePage(body: String): RemotePage? = try {
                 "script" -> Author.BOT to Origin.SCRIPT
                 else -> return@mapNotNull null
             }
-            ChatMessage(author, message.text, origin, message.time)
+            ChatMessage(
+                author = author,
+                text = message.text,
+                origin = origin,
+                time = message.time,
+                stats = message.stats
+            )
         },
         lastId = page.lastId,
         more = page.more

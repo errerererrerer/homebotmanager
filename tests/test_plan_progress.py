@@ -4,6 +4,7 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import cast
 from unittest.mock import Mock, patch
 
 import pytest
@@ -74,11 +75,46 @@ def _progress(groups: tuple[str, ...], states: tuple[str, ...]) -> dict[str, obj
     }
 
 
+def _history_id(index: int) -> str:
+    """Return a valid queue identifier for historical progress fixtures."""
+    return f"20261230-{index:06d}"
+
+
+def _write_action(queue: Path, order_id: str, started: object, ended: object, state: str = "done") -> Path:
+    """Write one historical progress file with an explicit action timing."""
+    path = queue / f"{order_id}.progress"
+    path.write_text(json.dumps({"groups": [{"state": state, "started": started, "ended": ended}]}), encoding="utf-8")
+    return path
+
+
+def _estimate_order(
+    tmp_path: Path,
+    groups: tuple[str, ...] = GROUPS,
+    states: tuple[str, ...] = ("running", "waiting", "waiting"),
+    running_started: int | None = 900,
+) -> Path:
+    """Create a running order with a configurable first running start."""
+    queue = _write_order(tmp_path, groups=groups, progress_states=states)
+    progress = _progress(groups, states)
+    running_index = states.index("running")
+    progress_groups = cast(list[dict[str, object]], progress["groups"])
+    progress_groups[running_index].update({"step": "review", "round": 2, "started": running_started})
+    (queue / f"{ORDER_ID}.progress").write_text(json.dumps(progress), encoding="utf-8")
+    return queue
+
+
 def _order(result: dict[str, object]) -> dict[str, object]:
     """Return the public order after checking its object shape."""
     order = result["order"]
     assert isinstance(order, dict)
     return order
+
+
+def _groups(order: dict[str, object]) -> list[dict[str, object]]:
+    """Return public groups after checking their container shape."""
+    groups = order["groups"]
+    assert isinstance(groups, list)
+    return cast(list[dict[str, object]], groups)
 
 
 def test_running_order_returns_exact_group_progress(tmp_path: Path) -> None:
@@ -95,7 +131,7 @@ def test_running_order_returns_exact_group_progress(tmp_path: Path) -> None:
             "id": ORDER_ID,
             "plan": PLAN_NAME,
             "name": None,
-            "started": 1798689600,
+            "started": 280,
             "state": "running",
             "groups": [
                 {"id": "35a", "title": "Title 35a", "state": "done", **NULL_DETAILS, "ended": 900},
@@ -118,6 +154,46 @@ def test_plan_name_and_order_started_are_exposed(tmp_path: Path) -> None:
 
     assert order["name"] == "Quarterly report"
     assert order["started"] == 1798689600
+
+
+def test_current_and_history_use_earliest_group_start(tmp_path: Path) -> None:
+    """Current and historical orders use the earliest recorded group start."""
+    order_id = "20261231-030000"
+    queue = _write_order(
+        tmp_path,
+        order_id=order_id,
+        status="done\n",
+        progress_states=("done", "done", "done"),
+    )
+    progress = _progress(GROUPS, ("done", "done", "done"))
+    progress["updated"] = 1798690200
+    progress["groups"][0].update({"started": 1798689600, "ended": 1798689800})
+    progress["groups"][1].update({"started": 1798687800, "ended": 1798689900})
+    (queue / f"{order_id}.progress").write_text(json.dumps(progress), encoding="utf-8")
+    reader = PlanProgressReader(tmp_path / "bots")
+
+    current = _order(reader.read(None, request_time=1798690200))
+    historical = reader.history()["orders"][0]
+
+    assert current["started"] == 1798687800
+    assert historical["started"] == 1798687800
+    assert historical["duration_seconds"] == 2400
+
+
+def test_order_start_falls_back_to_id_without_group_starts(tmp_path: Path) -> None:
+    """Missing group starts preserve the queue id start in current and history views."""
+    queue = _write_order(tmp_path, status="done\n", progress_states=("done", "done", "done"))
+    progress = _progress(GROUPS, ("done", "done", "done"))
+    progress["updated"] = 1798689720
+    (queue / f"{ORDER_ID}.progress").write_text(json.dumps(progress), encoding="utf-8")
+    reader = PlanProgressReader(tmp_path / "bots")
+
+    current = _order(reader.read(None, request_time=1798689720))
+    historical = reader.history()["orders"][0]
+
+    assert current["started"] == 1798689600
+    assert historical["started"] == 1798689600
+    assert historical["duration_seconds"] == 120
 
 
 def test_legacy_plan_keeps_names_and_titles_without_a_plan_line(tmp_path: Path) -> None:
@@ -545,3 +621,352 @@ def test_missing_queue_and_listing_error_return_empty_snapshots(tmp_path: Path) 
     assert reader.read(None) == expected
     with patch("roost.plan_progress.os.listdir", side_effect=OSError("listing failed")):
         assert reader.read(None) == expected
+
+
+def test_history_pages_finished_orders_and_reads_only_page_json(tmp_path: Path) -> None:
+    """History sorts every finished order and never opens JSON outside the page."""
+    order_ids = [f"202612{day:02d}-000000" for day in range(1, 26)]
+    for order_id in order_ids:
+        _write_order(tmp_path, order_id=order_id, status="done\n", progress_states=("done", "done", "done"))
+    _write_order(tmp_path, order_id="20261231-000000", status="running: worker\n")
+    reader = PlanProgressReader(tmp_path / "bots")
+
+    default_page = reader.history()
+    assert len(default_page["orders"]) == 20
+    assert default_page["more"] is True
+    last_page = reader.history(before=default_page["next_before"])
+    assert len(last_page["orders"]) == 5
+    assert last_page["more"] is False
+
+    first = reader.history(limit=2)
+    assert [order["id"] for order in first["orders"]] == [order_ids[-1], order_ids[-2]]
+    assert first["next_before"] == order_ids[-2]
+    assert first["more"] is True
+
+    second = reader.history(before=first["next_before"], limit=2)
+    assert [order["id"] for order in second["orders"]] == [order_ids[-3], order_ids[-4]]
+    assert second["next_before"] == order_ids[-4]
+    assert second["more"] is True
+
+    read_file = Mock(wraps=_read_file)
+    with patch("roost.plan_progress._read_file", new=read_file):
+        reader.history(limit=2)
+    json_reads = [call.args[0].name for call in read_file.call_args_list if call.args[0].suffix == ".json"]
+    assert json_reads == [f"{order_ids[-1]}.json", f"{order_ids[-2]}.json"]
+
+
+def test_history_without_progress_keeps_names_and_null_times(tmp_path: Path) -> None:
+    """A readable plan retains its name and titles when no progress exists."""
+    queue = _write_order(tmp_path, status="done\n")
+    plan = queue.parent / "plans" / PLAN_NAME
+    plan.write_text("# Plan: Quarterly report\n" + plan.read_text(encoding="utf-8"), encoding="utf-8")
+
+    order = PlanProgressReader(tmp_path / "bots").history()["orders"][0]
+
+    assert order["name"] == "Quarterly report"
+    assert order["started"] == 1798689600
+    assert order["state"] is None
+    assert order["duration_seconds"] is None
+    assert [group["title"] for group in order["groups"]] == ["Title 35a", "Title 35b", "Title 35c"]
+    assert [(group["started"], group["ended"], group["duration_seconds"]) for group in order["groups"]] == [
+        (None, None, None)
+    ] * 3
+
+
+def test_history_missing_plan_keeps_order_with_empty_titles(tmp_path: Path) -> None:
+    """A missing plan does not remove an order or invent action names."""
+    queue = _write_order(tmp_path, status="done\n")
+    (queue.parent / "plans" / PLAN_NAME).unlink()
+
+    order = PlanProgressReader(tmp_path / "bots").history()["orders"][0]
+
+    assert order["id"] == ORDER_ID
+    assert order["name"] is None
+    assert [group["title"] for group in order["groups"]] == ["", "", ""]
+
+
+def test_history_rejected_before_start_is_visible(tmp_path: Path) -> None:
+    """A rejection status remains visible even without progress timestamps."""
+    _write_order(tmp_path, status="rejected: denied\n")
+
+    order = PlanProgressReader(tmp_path / "bots").history()["orders"][0]
+
+    assert order["state"] == "rejected"
+    assert order["started"] == 1798689600
+    assert order["duration_seconds"] is None
+
+
+@pytest.mark.parametrize(
+    ("order_id", "updated", "expected_started", "expected_duration"),
+    [
+        (ORDER_ID, 1798689720, 1798689600, 120),
+        (ORDER_ID, None, 1798689600, None),
+        ("20260230-040000", 1798689720, None, None),
+    ],
+)
+def test_history_duration_requires_known_start_and_end(
+    tmp_path: Path, order_id: str, updated: int | None, expected_started: int | None, expected_duration: int | None
+) -> None:
+    """Order duration stays null when either endpoint is unknown."""
+    queue = _write_order(tmp_path, order_id=order_id, status="done\n", progress_states=("done", "done", "done"))
+    progress = _progress(GROUPS, ("done", "done", "done"))
+    progress["updated"] = updated
+    (queue / f"{order_id}.progress").write_text(json.dumps(progress), encoding="utf-8")
+
+    order = PlanProgressReader(tmp_path / "bots").history()["orders"][0]
+
+    assert order["started"] == expected_started
+    assert order["duration_seconds"] == expected_duration
+
+
+@pytest.mark.parametrize(("before", "limit"), [("bad", 20), (None, 0), (None, 51), (None, True)])
+def test_history_rejects_invalid_pagination(tmp_path: Path, before: str | None, limit: int) -> None:
+    """The reader enforces its cursor and page bounds without suppressions."""
+    with pytest.raises(ValueError, match="history"):
+        PlanProgressReader(tmp_path / "bots").history(before=before, limit=limit)
+
+
+def test_history_skips_damaged_order_without_losing_other_orders(tmp_path: Path) -> None:
+    """A bad JSON file is skipped while the rest of the page remains readable."""
+    _write_order(tmp_path, order_id=OLD_ID, status="done\n")
+    queue = _write_order(tmp_path, order_id=NEW_ID, status="done\n")
+    (queue / f"{NEW_ID}.json").write_bytes(b"{")
+
+    result = PlanProgressReader(tmp_path / "bots").history()
+
+    assert [order["id"] for order in result["orders"]] == [OLD_ID]
+    assert result["more"] is False
+
+
+def test_history_fills_page_around_damaged_json(tmp_path: Path) -> None:
+    """Damaged JSON entries do not consume page space or stall the cursor."""
+    newest = "20261231-040000"
+    oldest = "20261231-010000"
+    for order_id in (newest, "20261231-030000", "20261231-020000", oldest):
+        queue = _write_order(tmp_path, order_id=order_id, status="done\n")
+    for order_id in ("20261231-030000", "20261231-020000"):
+        (queue / f"{order_id}.json").write_bytes(b"{")
+    reader = PlanProgressReader(tmp_path / "bots")
+
+    first = reader.history(limit=2)
+
+    assert [order["id"] for order in first["orders"]] == [newest, oldest]
+    assert first["next_before"] == oldest
+    assert first["more"] is False
+    assert reader.history(before=first["next_before"], limit=2) == {
+        "orders": [],
+        "next_before": None,
+        "more": False,
+    }
+
+
+def test_history_missing_queue_and_listing_error_return_empty_page(tmp_path: Path) -> None:
+    """An absent queue and a listing failure produce the exact empty page."""
+    reader = PlanProgressReader(tmp_path / "missing")
+    expected = {"orders": [], "next_before": None, "more": False}
+
+    assert reader.history() == expected
+    with patch("roost.plan_progress.os.listdir", side_effect=OSError("listing failed")):
+        assert reader.history() == expected
+
+
+def test_history_skips_unreadable_status_without_reading_its_json(tmp_path: Path) -> None:
+    """An unreadable status excludes only that order from the history page."""
+    _write_order(tmp_path, order_id=OLD_ID, status="done\n")
+    queue = _write_order(tmp_path, order_id=NEW_ID, status="done\n")
+    (queue / f"{NEW_ID}.status").write_bytes(b"\xff")
+    read_file = Mock(wraps=_read_file)
+
+    with patch("roost.plan_progress._read_file", new=read_file):
+        result = PlanProgressReader(tmp_path / "bots").history()
+
+    assert [order["id"] for order in result["orders"]] == [OLD_ID]
+    json_reads = [call.args[0].name for call in read_file.call_args_list if call.args[0].suffix == ".json"]
+    assert json_reads == [f"{OLD_ID}.json"]
+
+
+def test_recent_done_actions_produce_median_and_expected_end(tmp_path: Path) -> None:
+    """Five completed actions set active estimates and the running order end."""
+    groups = ("35a", "35b", "35c", "35d")
+    states = ("done", "running", "waiting", "waiting")
+    queue = _estimate_order(tmp_path, groups, states)
+    for index, duration in enumerate((60, 120, 180, 240, 300)):
+        ended = 1000 + index
+        _write_action(queue, _history_id(index), ended - duration, ended)
+
+    order = _order(PlanProgressReader(tmp_path / "bots").read(None, request_time=1000))
+    public_groups = _groups(order)
+
+    assert "estimated_seconds" not in public_groups[0]
+    assert [group.get("estimated_seconds") for group in public_groups[1:]] == [180, 180, 180]
+    assert order["expected_end"] == 1440
+
+
+def test_even_median_preserves_half_seconds(tmp_path: Path) -> None:
+    """An even sample keeps a fractional median in estimates and the end time."""
+    queue = _estimate_order(tmp_path, ("35a", "35b"), ("running", "waiting"))
+    for index, duration in enumerate((60, 61, 62, 63, 64, 65)):
+        ended = 2000 + index
+        _write_action(queue, _history_id(index), ended - duration, ended)
+
+    order = _order(PlanProgressReader(tmp_path / "bots").read(None, request_time=1000))
+
+    assert _groups(order)[0]["estimated_seconds"] == 62.5
+    assert order["expected_end"] == 1062.5
+
+
+def test_twenty_latest_actions_are_selected_by_end_time(tmp_path: Path) -> None:
+    """The twenty newest end times, not the twenty largest durations, set the median."""
+    queue = _estimate_order(tmp_path, ("35a", "35b"), ("running", "waiting"))
+    _write_action(queue, _history_id(0), 1, 1001)
+    for index in range(20):
+        duration = 60 if index < 10 else 120
+        ended = 2000 + index
+        _write_action(queue, _history_id(index + 1), ended - duration, ended)
+
+    order = _order(PlanProgressReader(tmp_path / "bots").read(None, request_time=1000))
+
+    assert _groups(order)[0]["estimated_seconds"] == 90
+
+
+def test_four_valid_actions_omit_all_estimate_fields(tmp_path: Path) -> None:
+    """Fewer than five valid actions leave the legacy response shape untouched."""
+    queue = _estimate_order(tmp_path)
+    for index, duration in enumerate((60, 120, 180, 240)):
+        ended = 1000 + index
+        _write_action(queue, _history_id(index), ended - duration, ended)
+
+    order = _order(PlanProgressReader(tmp_path / "bots").read(None, request_time=1000))
+
+    assert ["estimated_seconds" in group for group in _groups(order)] == [False, False, False]
+    assert "expected_end" not in order
+
+
+def test_invalid_history_actions_and_files_are_ignored(tmp_path: Path) -> None:
+    """Malformed files and invalid action timestamps never inflate the median."""
+    queue = _estimate_order(tmp_path)
+    for index, duration in enumerate((60, 120, 180, 240, 300)):
+        ended = 1000 + index
+        _write_action(queue, _history_id(index), ended - duration, ended)
+    invalid_values = [
+        [],
+        {"groups": {}},
+        {
+            "groups": [
+                None,
+                {"state": "running", "started": 1, "ended": 2},
+                {"state": "done", "started": 0, "ended": 2},
+                {"state": "done", "started": 1, "ended": 1},
+                {"state": "done", "started": 2, "ended": 1},
+                {"state": "done", "started": True, "ended": 2},
+                {"state": "done", "started": 1, "ended": False},
+                {"state": "done", "started": -1, "ended": 2},
+                {"state": "done", "started": 1, "ended": -1},
+            ]
+        },
+    ]
+    for index, value in enumerate(invalid_values):
+        (queue / f"{_history_id(10 + index)}.progress").write_text(json.dumps(value), encoding="utf-8")
+    (queue / f"{_history_id(20)}.progress").write_bytes(b"{")
+    (queue / f"{_history_id(22)}.progress").mkdir()
+    outside = tmp_path / "outside.progress"
+    outside.write_text(json.dumps({"groups": [{"state": "done", "started": 1, "ended": 1001}]}), encoding="utf-8")
+    (queue / f"{_history_id(21)}.progress").symlink_to(outside)
+
+    order = _order(PlanProgressReader(tmp_path / "bots").read(None, request_time=1000))
+
+    assert _groups(order)[0]["estimated_seconds"] == 180
+
+
+def test_only_thirty_newest_progress_files_are_read(tmp_path: Path) -> None:
+    """A damaged newest file does not cause an older file to replace it."""
+    queue = tmp_path / "bots" / "bot-planner" / "queue"
+    queue.mkdir(parents=True)
+    for index in range(45):
+        _write_action(queue, _history_id(index), 100, 200)
+    (queue / f"{_history_id(44)}.progress").write_bytes(b"{")
+    read_file = Mock(wraps=_read_file)
+
+    with patch("roost.plan_progress._read_file", new=read_file):
+        result = PlanProgressReader(tmp_path / "bots").read(None, request_time=1000)
+
+    progress_reads = [call.args[0].name for call in read_file.call_args_list if call.args[0].suffix == ".progress"]
+    assert progress_reads == [f"{_history_id(index)}.progress" for index in range(44, 14, -1)]
+    assert result == {"order": None, "waiting": []}
+
+
+def test_estimate_cache_expires_at_sixty_seconds(tmp_path: Path) -> None:
+    """The history median is cached at 59 seconds and refreshed at 60."""
+    queue = _estimate_order(tmp_path)
+    historical_ids = [_history_id(index) for index in range(5)]
+
+    def write_durations(durations: tuple[int, ...]) -> None:
+        """Replace the five historical actions with one new duration each."""
+        for order_id, duration in zip(historical_ids, durations, strict=True):
+            _write_action(queue, order_id, 3000 - duration, 3000)
+
+    write_durations((60, 120, 180, 240, 300))
+    reader = PlanProgressReader(tmp_path / "bots")
+    read_file = Mock(wraps=_read_file)
+    with patch("roost.plan_progress._read_file", new=read_file):
+        first = _order(reader.read(None, request_time=1000))
+        assert _groups(first)[0]["estimated_seconds"] == 180
+        read_file.reset_mock()
+        second = _order(reader.read(None, request_time=1059))
+        assert _groups(second)[0]["estimated_seconds"] == 180
+        second_reads = [call.args[0].name for call in read_file.call_args_list if call.args[0].suffix == ".progress"]
+        assert second_reads == [f"{ORDER_ID}.progress"]
+        read_file.reset_mock()
+        write_durations((600, 660, 720, 780, 840))
+        third = _order(reader.read(None, request_time=1060))
+
+    assert _groups(third)[0]["estimated_seconds"] == 720
+    third_reads = [call.args[0].name for call in read_file.call_args_list if call.args[0].suffix == ".progress"]
+    assert third_reads.count(f"{ORDER_ID}.progress") == 2
+    assert [third_reads.count(f"{order_id}.progress") for order_id in historical_ids] == [1] * 5
+
+
+@pytest.mark.parametrize("started", [None, 0])
+def test_expected_end_requires_positive_running_start(tmp_path: Path, started: int | None) -> None:
+    """A missing or zero running start suppresses only the expected end."""
+    queue = _estimate_order(tmp_path, ("35a", "35b"), ("running", "waiting"), running_started=started)
+    for index, duration in enumerate((60, 120, 180, 240, 300)):
+        ended = 1000 + index
+        _write_action(queue, _history_id(index), ended - duration, ended)
+
+    order = _order(PlanProgressReader(tmp_path / "bots").read(None, request_time=1000))
+
+    assert _groups(order)[0]["estimated_seconds"] == 180
+    assert "expected_end" not in order
+
+
+def test_running_order_without_running_group_omits_expected_end(tmp_path: Path) -> None:
+    """A running status without a running group still estimates waiting groups only."""
+    queue = _write_order(tmp_path, groups=("35a",), progress_states=("waiting",))
+    for index, duration in enumerate((60, 120, 180, 240, 300)):
+        ended = 1000 + index
+        _write_action(queue, _history_id(index), ended - duration, ended)
+
+    order = _order(PlanProgressReader(tmp_path / "bots").read(None, request_time=1000))
+
+    assert _groups(order)[0]["estimated_seconds"] == 180
+    assert "expected_end" not in order
+
+
+def test_finished_order_does_not_get_estimate_fields(tmp_path: Path) -> None:
+    """A finished order and its done groups never receive optional estimates."""
+    groups = ("35a",)
+    states = ("done",)
+    queue = _write_order(tmp_path, status="done\n", groups=groups, progress_states=states)
+    progress = _progress(groups, states)
+    progress_groups = cast(list[dict[str, object]], progress["groups"])
+    progress_groups[0].update({"started": 100, "ended": 200})
+    (queue / f"{ORDER_ID}.progress").write_text(json.dumps(progress), encoding="utf-8")
+    for index, duration in enumerate((60, 120, 180, 240, 300)):
+        ended = 1000 + index
+        _write_action(queue, _history_id(index), ended - duration, ended)
+
+    order = _order(PlanProgressReader(tmp_path / "bots").read(None, request_time=1000))
+
+    assert "estimated_seconds" not in _groups(order)[0]
+    assert "expected_end" not in order

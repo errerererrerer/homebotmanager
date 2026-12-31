@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.17.0] - 2026-12-31
+
+Response statistics and plan history.
+
+### Added
+
+- Usage shows the writing speed over time (last hour, 24 hours, 7 days, highest value) with a small 24-hour chart, averages per answer and per conversation, waiting times and a comparison of the bots
+- A bot message in the chat shows its number of tokens, speed and time, when they are known
+- Plan history: a button in Status opens a list of finished plans with their result and duration. A tap shows the tasks of a plan with their times
+- The current plan shows how long a task usually takes and when the plan should end
+
+### Changed
+
+- Long names in Status no longer overlap with their state
+- The start and duration of a plan count from its first task, not from the moment it was queued
+
 ## [0.16.0] - 2026-12-31
 
 Phone notifications for every bot message.

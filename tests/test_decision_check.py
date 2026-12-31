@@ -1,6 +1,7 @@
 """Tests for verified saved approval decisions and their PC command."""
 
 import base64
+import binascii
 import hashlib
 import json
 import subprocess
@@ -117,6 +118,26 @@ def _write_record(state_dir: Path, record: dict[str, object], order_id: str = OR
     path.write_text(json.dumps(record), encoding="utf-8")
 
 
+def _assert_decision_accepted(state_dir: Path, record: dict[str, object]) -> None:
+    """Confirm the original signed record returns exactly its public decision."""
+    assert load_verified_decision(state_dir, ORDER_ID) == {
+        "id": ORDER_ID,
+        "decision": "approve",
+        "plan": PLAN_NAME,
+        "groups": ["1"],
+        "plan_sha256": PLAN_SHA256,
+        "decided_at": cast(int, record["decided_at"]),
+        "phone": "Approval phone",
+    }
+
+
+def _assert_decision_rejected(state_dir: Path, message: str) -> None:
+    """Reject the public decision with the exact required error message."""
+    with pytest.raises(InvalidDecision) as exc:
+        load_verified_decision(state_dir, ORDER_ID)
+    assert str(exc.value) == message
+
+
 def _run_decision(config: Path, order_id: str = ORDER_ID) -> subprocess.CompletedProcess[str]:
     """Run the actual module entry point with an isolated configuration."""
     command = [sys.executable, "-m", "roost", "decision", order_id, "--config", str(config)]
@@ -222,6 +243,47 @@ def test_time_outside_the_decision_window_is_rejected(tmp_path: Path) -> None:
         load_verified_decision(state_dir, ORDER_ID)
 
 
+@pytest.mark.parametrize(
+    "body_base64",
+    [
+        pytest.param(None, id="none"),
+        pytest.param(123, id="integer"),
+        pytest.param("not-valid-base64!", id="invalid-base64"),
+        pytest.param(base64.b64encode(b"{not-json").decode("ascii"), id="invalid-json"),
+        pytest.param(base64.b64encode(b'{"decision":"unknown"}').decode("ascii"), id="invalid-model"),
+    ],
+)
+def test_invalid_signed_body_is_rejected(tmp_path: Path, body_base64: object) -> None:
+    """Reject malformed signed bodies after accepting the original record."""
+    state_dir, record, _, _ = _decision_case(tmp_path)
+    _assert_decision_accepted(state_dir, record)
+    record["body_base64"] = body_base64
+    _write_record(state_dir, record)
+
+    _assert_decision_rejected(state_dir, "invalid signed decision body")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("nonce", None),
+        ("nonce", "short"),
+        ("device_id", None),
+        ("device_id", ""),
+        ("signature", None),
+        ("signature", 123),
+    ],
+)
+def test_invalid_identity_fields_are_rejected(tmp_path: Path, field: str, value: object) -> None:
+    """Reject each invalid identity field after accepting the original record."""
+    state_dir, record, _, _ = _decision_case(tmp_path)
+    _assert_decision_accepted(state_dir, record)
+    record[field] = value
+    _write_record(state_dir, record)
+
+    _assert_decision_rejected(state_dir, "invalid decision request fields")
+
+
 def test_symlink_decision_is_rejected(tmp_path: Path) -> None:
     """A symbolic link is not accepted as a saved regular decision file."""
     state_dir, _, _, _ = _decision_case(tmp_path)
@@ -247,6 +309,36 @@ def test_bad_decision_json_is_rejected(tmp_path: Path, raw: bytes, message: str)
 
     with pytest.raises(InvalidDecision, match=message):
         load_verified_decision(state_dir, ORDER_ID)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OSError("disk error"),
+        ValueError("value error"),
+        KeyError("key error"),
+        TypeError("type error"),
+        RecursionError("recursion error"),
+    ],
+)
+def test_phone_loading_failures_are_rejected(tmp_path: Path, error: Exception) -> None:
+    """Normalize each phone loading failure after accepting the signed record."""
+    state_dir, record, _, _ = _decision_case(tmp_path)
+    _assert_decision_accepted(state_dir, record)
+    with patch("roost.decision_check.load_phone", side_effect=error):
+        _assert_decision_rejected(state_dir, "unable to load paired phone")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [binascii.Error("bad base64"), TypeError("type error"), ValueError("value error")],
+)
+def test_signature_verification_failures_are_rejected(tmp_path: Path, error: Exception) -> None:
+    """Normalize each signature verification failure after accepting the signed record."""
+    state_dir, record, _, _ = _decision_case(tmp_path)
+    _assert_decision_accepted(state_dir, record)
+    with patch("roost.decision_check.verify_signature", side_effect=error):
+        _assert_decision_rejected(state_dir, "invalid decision signature")
 
 
 def test_decision_command_prints_one_public_json_line(tmp_path: Path) -> None:

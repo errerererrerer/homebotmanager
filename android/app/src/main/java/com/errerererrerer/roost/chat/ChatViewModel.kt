@@ -460,7 +460,11 @@ class ChatViewModel(
                             val current = mutableState.value.conversation
                             val conversation = current
                                 .withMessage(
-                                    ChatMessage(Author.BOT, requireNotNull(job.text))
+                                    ChatMessage(
+                                        Author.BOT,
+                                        requireNotNull(job.text),
+                                        stats = job.stats
+                                    )
                                 )
                                 .copy(
                                     pendingJobId = null,

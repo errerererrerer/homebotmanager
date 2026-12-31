@@ -2,14 +2,16 @@
 
 import re
 import sqlite3
+import time
 from collections.abc import Collection
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
 
 from .config import DEFAULT_BOTS
+from .response_summary import ResponseStatsReader, _ERRORS, _has_stats
 
 APP_NOTE_MARKER = "[roost]"
 NOTE_INTRO = "The user wrote this in the phone app, and the answer is also visible in Telegram."
@@ -34,6 +36,7 @@ class BotMessage:
     author: str
     text: str
     time: float
+    stats: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -131,6 +134,34 @@ def _public_message(row: _Row, style: NoteStyle) -> BotMessage | None:
     return BotMessage(message_id, author, text, float(timestamp))
 
 
+def _attach_stats(bot: str, messages: list[BotMessage], response_stats: ResponseStatsReader) -> list[BotMessage]:
+    """Attach response numbers and refresh only a fresh bot message with none."""
+    bot_messages = [message for message in messages if message.author == "bot"]
+    if not bot_messages:
+        return messages
+    identifiers = tuple(message.message_id for message in bot_messages)
+    try:
+        stats = response_stats.messages(bot, identifiers)
+        if not isinstance(stats, dict):
+            stats = {}
+        newest = max(bot_messages, key=lambda message: message.message_id)
+        if time.time() - newest.time < 30 and not _has_stats(stats.get(newest.message_id)):
+            response_stats.collect_now()
+            stats = response_stats.messages(bot, identifiers)
+            if not isinstance(stats, dict):
+                stats = {}
+    except _ERRORS:
+        return messages
+    result: list[BotMessage] = []
+    for message in messages:
+        message_stats = stats.get(message.message_id) if message.author == "bot" else None
+        if isinstance(message_stats, dict) and _has_stats(message_stats):
+            result.append(replace(message, stats=message_stats))
+        else:
+            result.append(message)
+    return result
+
+
 def _open_database(database: Path) -> sqlite3.Connection:
     """Open one bot database for read-only queries."""
     uri = f"{database.resolve().as_uri()}?mode=ro"
@@ -179,10 +210,24 @@ def read_notice_messages(
         return None
 
 
+def _message_result(message: BotMessage) -> dict[str, object]:
+    """Serialize one public message without adding stats to other authors."""
+    result: dict[str, object] = {
+        "id": message.message_id,
+        "author": message.author,
+        "text": message.text,
+        "time": int(message.time),
+    }
+    if message.author == "bot" and _has_stats(message.stats):
+        result["stats"] = message.stats
+    return result
+
+
 def create_router(
     bots_dir: Path,
     style: NoteStyle,
     bots: Collection[str] = tuple(bot.name for bot in DEFAULT_BOTS),
+    response_stats: ResponseStatsReader | None = None,
 ) -> APIRouter:
     """Create the signed Telegram message endpoint."""
     allowed_bots = frozenset(bots)
@@ -200,16 +245,10 @@ def create_router(
         page = read_messages(bots_dir, bot, after, limit, style)
         if page is None:
             raise HTTPException(status_code=503, detail="unavailable")
+        if response_stats is not None:
+            page = replace(page, messages=_attach_stats(bot, page.messages, response_stats))
         return {
-            "messages": [
-                {
-                    "id": message.message_id,
-                    "author": message.author,
-                    "text": message.text,
-                    "time": int(message.time),
-                }
-                for message in page.messages
-            ],
+            "messages": [_message_result(message) for message in page.messages],
             "last_id": page.last_id,
             "more": page.more,
         }

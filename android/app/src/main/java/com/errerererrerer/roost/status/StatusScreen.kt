@@ -25,6 +25,7 @@ import com.errerererrerer.roost.R
 fun StatusScreen(
     viewModel: StatusViewModel,
     onPairAgain: () -> Unit,
+    onOpenHistory: () -> Unit,
     modeCard: @Composable (currentMode: String, models: List<ModelInfo>) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -37,7 +38,14 @@ fun StatusScreen(
         val status = state.status
         val progress = status?.let { visiblePlan(it) }
         if (progress != null) {
-            item { PlanProgressCard(progress, requestTime = status.requestTime) }
+            item { PlanProgressCard(progress, requestTime = status.requestTime, showEstimates = true) }
+        }
+        if (status?.approvals == true) {
+            item {
+                Button(onClick = onOpenHistory, modifier = Modifier.fillMaxWidth()) {
+                    Text(text = stringResource(R.string.plan_history_open))
+                }
+            }
         }
         if (state.loading && status == null) {
             item { CircularProgressIndicator() }

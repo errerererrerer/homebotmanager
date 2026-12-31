@@ -2,8 +2,9 @@
 
 import secrets
 import threading
+import time
 from collections.abc import Callable, Collection
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Self
@@ -23,6 +24,7 @@ from .conversations import (
 )
 from .delivery import BotFiles, ChatFile
 from .jobs import JobFailure, JobManager, _WorkerFailureContext
+from .response_summary import ResponseStatsReader, _ERRORS, _has_stats
 from .security import DEVICE_HEADER
 
 
@@ -40,6 +42,7 @@ class _ChatServiceState:
 
     busy: set[tuple[str, str]] = field(default_factory=set)
     recent_starts: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+    response_stats: ResponseStatsReader | None = None
 
 
 class ChatRequest(BaseModel):
@@ -64,25 +67,23 @@ def _message_with_attachments(message: str, paths: list[str]) -> str:
     return f"{message}\n\n{attachments}" if message else attachments
 
 
+@dataclass
 class ChatService:
     """Coordinate owned chat workers and their phone-bot busy markers."""
 
-    def __init__(
-        self,
-        jobs: JobManager,
-        ask: Callable[[str, str, str | None], BotReply],
-        state_dir: Path,
-        audit: AuditWriter | None = None,
-        bots: Collection[str] = tuple(bot.name for bot in DEFAULT_BOTS),
-    ) -> None:
+    jobs: JobManager
+    ask: Callable[[str, str, str | None], BotReply]
+    state_dir: Path
+    audit: AuditWriter | None = None
+    bots: Collection[str] = tuple(bot.name for bot in DEFAULT_BOTS)
+    response_stats: InitVar[ResponseStatsReader | None] = None
+    _lock: threading.Lock = field(init=False, default_factory=threading.Lock)
+    _state: _ChatServiceState = field(init=False, default_factory=_ChatServiceState)
+
+    def __post_init__(self, response_stats: ResponseStatsReader | None) -> None:
         """Store injected dependencies and initialize per-pair busy state."""
-        self._jobs = jobs
-        self._ask = ask
-        self._state_dir = state_dir
-        self._audit = audit
-        self._allowed_bots = frozenset(bots)
-        self._lock = threading.Lock()
-        self._state = _ChatServiceState()
+        self.bots = frozenset(self.bots)
+        self._state.response_stats = response_stats
 
     def _release(self, pair: tuple[str, str]) -> None:
         """Release one phone-bot marker while holding the service lock."""
@@ -92,21 +93,21 @@ class ChatService:
     def _read_message_job(self, device_id: str, bot: str, message_id: str) -> str | None:
         """Load a saved job ID and map storage failures to a safe response."""
         try:
-            return load_message_job(self._state_dir, device_id, bot, message_id)
+            return load_message_job(self.state_dir, device_id, bot, message_id)
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=500, detail="internal error") from exc
 
     def _write_message_job(self, device_id: str, bot: str, message_id: str, job_id: str) -> None:
         """Save a message-job mapping and map storage failures to a safe response."""
         try:
-            save_message_job(self._state_dir, device_id, bot, message_id, job_id)
+            save_message_job(self.state_dir, device_id, bot, message_id, job_id)
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=500, detail="internal error") from exc
 
     def _forget_message_job(self, device_id: str, bot: str, message_id: str) -> None:
         """Best-effort mapping cleanup must not replace the original failure."""
         with _WorkerFailureContext():
-            forget_message_job(self._state_dir, device_id, bot, message_id)
+            forget_message_job(self.state_dir, device_id, bot, message_id)
 
     def _cleanup_failed_start(self, pair: tuple[str, str], message_saved: bool, message_id: str | None) -> None:
         """Clean up a failed submission and always release its pair."""
@@ -119,17 +120,27 @@ class ChatService:
     def _run(self, device_id: str, bot: str, payload: ChatRequest) -> dict[str, object]:
         """Run one conversation and always release its phone-bot marker."""
         pair = (device_id, bot)
+        started_at = time.time()
         try:
             try:
-                session_id = None if payload.new_conversation else load_conversation(self._state_dir, device_id, bot)
-                reply = self._ask(bot, payload.message, session_id)
-                save_conversation(self._state_dir, device_id, bot, reply.session_id)
+                session_id = None if payload.new_conversation else load_conversation(self.state_dir, device_id, bot)
+                reply = self.ask(bot, payload.message, session_id)
+                save_conversation(self.state_dir, device_id, bot, reply.session_id)
             except BotError as exc:
                 failure = JobFailure(exc.code)
             except OSError:
                 failure = JobFailure("internal error")
             else:
-                return {"text": reply.text}
+                result: dict[str, object] = {"text": reply.text}
+                if self._state.response_stats is not None:
+                    try:
+                        self._state.response_stats.collect_now()
+                        stats = self._state.response_stats.chat(bot, reply.session_id, started_at)
+                    except _ERRORS:
+                        stats = None
+                    if isinstance(stats, dict) and _has_stats(stats):
+                        result["stats"] = stats
+                return result
             raise failure
         finally:
             self._release(pair)
@@ -146,7 +157,7 @@ class ChatService:
 
     def start(self, device_id: str, bot: str, payload: ChatRequest, files: BotFiles | None = None) -> str:
         """Validate a chat request, deliver files and submit one owned worker."""
-        if bot not in self._allowed_bots:
+        if bot not in self.bots:
             raise HTTPException(status_code=404, detail="unknown bot")
         pair = (device_id, bot)
         message_id = payload.message_id
@@ -161,18 +172,18 @@ class ChatService:
         submitted = False
         message_saved = False
         try:
-            if self._audit is not None:
-                self._audit(device_id, "chat", bot, "requested")
+            if self.audit is not None:
+                self.audit(device_id, "chat", bot, "requested")
             worker_payload = self._deliver_files(device_id, bot, payload, files)
             worker = partial(self._run, device_id, bot, worker_payload)
             owner = f"{device_id}/{bot}"
             if message_id is None:
-                job_id = self._jobs.submit(owner, worker)
+                job_id = self.jobs.submit(owner, worker)
             else:
                 job_id = secrets.token_hex(16)
                 self._write_message_job(device_id, bot, message_id, job_id)
                 message_saved = True
-                job_id = self._jobs.submit(owner, worker, job_id)
+                job_id = self.jobs.submit(owner, worker, job_id)
             submitted = True
             with self._lock:
                 starts = self._state.recent_starts.setdefault(pair, [])
@@ -186,14 +197,18 @@ class ChatService:
 
     def result(self, device_id: str, bot: str, job_id: str) -> dict[str, object] | None:
         """Return only the public status and safe fields owned by this pair."""
-        job = self._jobs.get(f"{device_id}/{bot}", job_id)
+        job = self.jobs.get(f"{device_id}/{bot}", job_id)
         if job is None:
             return None
         if job.status in ("waiting", "running"):
             return {"status": "waiting"}
         if job.status == "done":
             text = job.result.get("text") if job.result is not None else None
-            return {"status": "done", "text": text}
+            result: dict[str, object] = {"status": "done", "text": text}
+            stats = job.result.get("stats") if job.result is not None else None
+            if _has_stats(stats):
+                result["stats"] = stats
+            return result
         detail = job.detail if job.detail is not None else "internal error"
         return {"status": "failed", "detail": detail}
 
@@ -206,13 +221,13 @@ class ChatService:
                 if device == device_id
             }
         result: dict[str, list[FinishedChat]] = {}
-        for bot in sorted(self._allowed_bots):
+        for bot in sorted(self.bots):
             job_ids = snapshots.get((device_id, bot))
             if job_ids is None:
                 continue
             conversations: list[FinishedChat] = []
             for job_id in job_ids:
-                job = self._jobs.get(f"{device_id}/{bot}", job_id)
+                job = self.jobs.get(f"{device_id}/{bot}", job_id)
                 if job is None:
                     continue
                 if job.status == "done":

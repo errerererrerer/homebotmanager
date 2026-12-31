@@ -93,6 +93,54 @@ data class ModelSpeed(
 )
 
 @Serializable
+data class ResponseBot(
+    val bot: String? = null,
+    @SerialName("output_tokens") val outputTokens: Long? = null,
+    @SerialName("response_count") val responseCount: Long? = null,
+    @SerialName("tokens_per_response") val tokensPerResponse: Double? = null
+)
+
+@Serializable
+data class ResponsePeriod(
+    @SerialName("output_tokens") val outputTokens: Long? = null,
+    @SerialName("response_count") val responseCount: Long? = null,
+    @SerialName("tokens_per_response") val tokensPerResponse: Double? = null,
+    @SerialName("tokens_per_conversation") val tokensPerConversation: Double? = null,
+    @SerialName("tok_s") val tokS: Double? = null,
+    @SerialName("ttft_s") val ttftS: Double? = null,
+    @SerialName("response_s") val responseS: Double? = null,
+    val since: Double? = null,
+    val complete: Boolean? = null,
+    val bots: List<ResponseBot> = emptyList()
+)
+
+@Serializable
+data class HourlyResponse(
+    @SerialName("hour_start") val hourStart: Long? = null,
+    @SerialName("tok_s") val tokS: Double? = null
+)
+
+@Serializable
+data class ResponseStats(
+    val today: ResponsePeriod? = null,
+    val week: ResponsePeriod? = null,
+    val month: ResponsePeriod? = null,
+    @SerialName("all_time") val allTime: ResponsePeriod? = null,
+    @SerialName("last_hour") val lastHour: Double? = null,
+    @SerialName("last_24h") val last24h: Double? = null,
+    @SerialName("last_7d") val last7d: Double? = null,
+    @SerialName("max_7d") val max7d: Double? = null,
+    val hourly: List<HourlyResponse> = emptyList()
+) {
+    fun period(period: UsagePeriod): ResponsePeriod? = when (period) {
+        UsagePeriod.TODAY -> today
+        UsagePeriod.WEEK -> week
+        UsagePeriod.MONTH -> month
+        UsagePeriod.ALL_TIME -> allTime
+    }
+}
+
+@Serializable
 data class Usage(
     val tokens: TokenTable,
     val cpu: CpuUsage?,
@@ -102,7 +150,8 @@ data class Usage(
     @SerialName("cpu_temperature_c") val cpuTemperatureC: Double? = null,
     @SerialName("model_speed") val modelSpeed: ModelSpeed? = null,
     val gpus: List<GpuUsage>? = null,
-    @SerialName("uptime_seconds") val uptimeSeconds: Long? = null
+    @SerialName("uptime_seconds") val uptimeSeconds: Long? = null,
+    @SerialName("response_stats") val responseStats: ResponseStats? = null
 ) {
     fun gpuCards(): List<GpuUsage>? = when {
         gpus != null -> gpus

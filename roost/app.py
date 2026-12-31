@@ -32,6 +32,8 @@ from .messages import NoteStyle, create_router as create_messages_router
 from .notices import NoticeDependencies, create_router as create_notices_router
 from .pairing import register_phone
 from .relay import TelegramRelay, conversation_note, relayed_ask
+from .response_collector import ResponseCollector
+from .response_summary import ResponseStatsReader, ResponseSummary
 from .security import AuthenticationError, verify_request
 from .status import create_router as create_status_router
 from .store import Phone
@@ -127,6 +129,12 @@ def create_app(settings: Settings) -> FastAPI:
     app.add_exception_handler(RequestValidationError, _invalid_request)
     registry = BotRegistry(settings.bots_dir, bots=settings.bots)
     bot_names = tuple(bot.name for bot in settings.bots)
+    app.state.response_collector = ResponseCollector(settings)
+    response_stats = ResponseStatsReader(
+        settings.bots_dir,
+        app.state.response_collector.store,
+        app.state.response_collector.collect_now,
+    )
     app.include_router(create_status_router(settings, registry, subprocess.run))
     app.include_router(create_files_router(app.state.files))
     usage = UsageDependencies(
@@ -138,6 +146,7 @@ def create_app(settings: Settings) -> FastAPI:
         bots=bot_names,
         model_url=settings.model_url,
         token_history=TokenHistory(settings.state_dir),
+        response_stats=ResponseSummary(app.state.response_collector.store, bot_names),
     )
     app.include_router(create_usage_router(usage))
     jobs = JobManager()
@@ -156,6 +165,7 @@ def create_app(settings: Settings) -> FastAPI:
         settings.state_dir,
         audit,
         bots=bot_names,
+        response_stats=response_stats,
     )
     app.include_router(create_chat_router(chat_service, bot_files))
     app.include_router(
@@ -175,6 +185,7 @@ def create_app(settings: Settings) -> FastAPI:
             settings.bots_dir,
             NoteStyle(settings.note_prefix, settings.note_aside),
             bots=bot_names,
+            response_stats=response_stats,
         )
     )
     approval_reader = ApprovalReader(settings.bots_dir)
@@ -209,8 +220,13 @@ def create_app(settings: Settings) -> FastAPI:
 
 
 def serve(settings: Settings) -> None:
-    """Start the relay and uvicorn with the validated network settings."""
+    """Start the relay, response collector and uvicorn with validated settings."""
     app = create_app(settings)
     app.state.relay.start()
     app.state.files.clean(time.time())
-    uvicorn.run(app, host=settings.host, port=settings.port, timeout_graceful_shutdown=5)
+    collector = app.state.response_collector
+    collector.start()
+    try:
+        uvicorn.run(app, host=settings.host, port=settings.port, timeout_graceful_shutdown=5)
+    finally:
+        collector.stop()

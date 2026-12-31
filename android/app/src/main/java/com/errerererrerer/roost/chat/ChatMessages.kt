@@ -20,10 +20,45 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.errerererrerer.roost.R
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.util.Locale
+
+internal data class MessageStatPart(val format: Int, val value: String)
+
+internal fun messageStatsParts(message: ChatMessage, locale: Locale): List<MessageStatPart> {
+    if (message.author != Author.BOT || message.origin == Origin.SCRIPT) return emptyList()
+    val stats = message.stats ?: return emptyList()
+    return buildList {
+        stats.outputTokens?.let {
+            add(MessageStatPart(R.string.chat_stats_tokens, it.toString()))
+        }
+        stats.tokS?.let {
+            add(MessageStatPart(R.string.chat_stats_tok_s, formatStatNumber(it, locale)))
+        }
+        stats.responseS?.let {
+            add(MessageStatPart(R.string.chat_stats_response_s, formatStatNumber(it, locale)))
+        }
+    }
+}
+
+private fun formatStatNumber(value: Double, locale: Locale): String =
+    DecimalFormat("0.#", DecimalFormatSymbols.getInstance(locale)).format(value)
+
+@Composable
+private fun messageStatsText(parts: List<MessageStatPart>): String {
+    val text = StringBuilder()
+    for (part in parts) {
+        if (text.isNotEmpty()) text.append(", ")
+        text.append(stringResource(part.format, part.value))
+    }
+    return text.toString()
+}
 
 @Composable
 internal fun MessageBubble(message: ChatMessage) {
@@ -74,6 +109,17 @@ internal fun MessageBubble(message: ChatMessage) {
                     SelectionContainer {
                         Text(text = message.text)
                     }
+                }
+                val statsParts = messageStatsParts(
+                    message,
+                    LocalConfiguration.current.locales[0]
+                )
+                if (statsParts.isNotEmpty()) {
+                    Text(
+                        text = messageStatsText(statsParts),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 MessageFileNames(message.files)
                 if (isUser && message.origin == Origin.APP) {

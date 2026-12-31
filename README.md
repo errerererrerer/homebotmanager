@@ -157,9 +157,11 @@ The referenced plan is stored in `<bots_dir>/bot-planner/plans/`, and its name m
 
 Create `<bots_dir>/planner-dispatch.hold` to hold the dispatcher queue. Its existence is reported as `queue_held` in `/v1/status` when approvals are enabled; `/v1/status` also reports `group_running`. The Status tab shows the current plan and the state of its groups from `queue/<id>.progress`, and shows only the group titles when that file is missing. Use `.venv/bin/python -m roost decision <id> --config ~/.config/roost/roost.toml` to read a verified saved decision. The first valid decision counts, and the command never starts an order.
 
-`/v1/status` adds `request_time`, an integer PC epoch timestamp read once per request. `plan_progress.order` and every waiting entry include optional `name` from the plan's first `# Plan: ` line and `started` from the UTC order ID, or `null` when unavailable. Each group includes `started`, `ended`, and `duration_seconds`; running groups also use `elapsed_seconds`. Finished and stopped durations are fixed from `ended`, or from progress `updated` when `ended` is missing. Missing or invalid progress returns `null` for these timing fields without hiding legacy order titles.
+`/v1/status` adds `request_time`, an integer PC epoch timestamp read once per request. `plan_progress.order` and every waiting entry include optional `name` from the plan's first `# Plan: ` line and `started` from the UTC order ID, or `null` when unavailable. Each group includes `started`, `ended`, and `duration_seconds`; running groups also use `elapsed_seconds`. Finished and stopped durations are fixed from `ended`, or from progress `updated` when `ended` is missing. Missing or invalid progress returns `null` for these timing fields without hiding legacy order titles. Estimated action times come from the median of the 20 most recently completed `done` actions in the bounded `.progress` read.
 
 The Status tab uses a non-empty plan `name` for readable order and waiting names, hiding identifiers and file names when it is available. It shows the local start date and time for each started group, a separate marker when the local day changes, and durations in minutes below one hour or hours and minutes from one hour onward. Running durations grow while the tab is open; finished, rejected and stopped durations stay fixed. These new status fields are optional, so an older server without them keeps the legacy names, identifiers and timing fallback.
+
+GET /v1/status/history accepts optional `before` and `limit` (default 20, from 1 to 50) and returns `orders`, `next_before` and `more`. It lists finished and rejected orders from newest to oldest, including orders without `.progress`; waiting and running orders are excluded. The existing `/v1/status` does not read this history.
 
 ## Running the server
 
@@ -187,6 +189,7 @@ Use Unpair phone in Settings or run `.venv/bin/python -m roost revoke <id> --con
 | --- | --- | --- |
 | `POST` | `/v1/pair` | Pair a phone with a one-time code and public keys. |
 | `GET` | `/v1/status` | Read the model, services, bots, queue, and dispatcher state. |
+| `GET` | /v1/status/history | Read finished and rejected plan orders with `before` and `limit` pagination. |
 | `GET` | `/v1/usage` | Read token totals for today, the last 7 days, the last 30 days and since the beginning, plus CPU, memory, NVIDIA and AMD GPU cards, CPU temperature and optional whole-computer power usage. |
 | `POST` | `/v1/mode` | Start an asynchronous switch to a configured model ID. |
 | `GET` | `/v1/mode/{job_id}` | Read model-switch progress and result. |
@@ -205,6 +208,8 @@ Files are at most 20 MiB, are sent in chunks, and unused files disappear after 2
 `/v1/notices` accepts `seen` (`null` or an object with bounded `chats`, `orders` and `messages` maps) and `wait` (0-110 seconds, default 0). It returns the next `seen` cursor and notices of six kinds: `reply`, `reply_failed`, `message`, `order_waiting`, `order_finished`, and `order_lost`. The `messages` map stores one cursor per configured bot. The first read (`seen: null` or a missing `messages` map) initializes current positions without replaying history. If one bot database is unavailable, its cursor stays unchanged while other bots and orders continue; when the database returns, reading resumes from that cursor.
 
 The all-time token totals (`tokens.all_time`, with `tokens.all_time_since`) come from `<state_dir>/token-history.db` and do not decrease after conversations are deleted.
+
+Response statistics use Basalt `GET /metrics` and the read-only bot databases in `<bots_dir>/<bot>/state.db`. Basalt reports per-request output tokens, time to first token, decode speed and duration; llama-server and Ollama do not report those per-response measurements. Missing speeds, times and tokens stay `null` instead of becoming zero. Average writing speed is total output tokens divided by total writing time, and writing time requires a positive `decode_tok_s`. Response statistics are stored in `<state_dir>/response-stats.db` with only numbers, timestamps, bot names and conversation identifiers.
 
 The `gpus` list contains every NVIDIA card read with `nvidia-smi` and every AMD card read from `amdgpu` driver files. AMD card support has only been tested with synthetic files, not on a real card.
 

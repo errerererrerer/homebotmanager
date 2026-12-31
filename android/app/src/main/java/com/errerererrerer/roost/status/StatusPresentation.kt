@@ -1,7 +1,10 @@
 package com.errerererrerer.roost.status
 
+import com.errerererrerer.roost.DurationParts
 import com.errerererrerer.roost.R
+import com.errerererrerer.roost.durationParts
 import com.errerererrerer.roost.formatDateText
+import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
@@ -15,6 +18,39 @@ fun runningGroup(progress: PlanProgress): PlanGroup? {
 }
 
 fun doneGroups(order: PlanOrder): Int = order.groups.count { it.state == "done" }
+
+fun visibleRound(round: Int?): Int? = if (round != null && round > 0) round else null
+
+fun statusBelowName(fontScale: Float): Boolean = fontScale >= 1.3f
+
+data class ExpectedEndPresentation(
+    val epochSeconds: Long,
+    val includeDate: Boolean
+)
+
+fun planEstimateDuration(showEstimates: Boolean, group: PlanGroup): DurationParts? {
+    if (!showEstimates || (group.state != "running" && group.state != "waiting")) return null
+    val seconds = group.estimatedSeconds ?: return null
+    if (!seconds.isFinite() || seconds <= 0.0) return null
+    val minutes = Math.round(seconds / 60.0)
+    return durationParts(minutes * 60L, includeDays = false)
+}
+
+fun planExpectedEnd(
+    showEstimates: Boolean,
+    order: PlanOrder,
+    requestTime: Long?,
+    zone: ZoneId
+): ExpectedEndPresentation? {
+    if (!showEstimates || order.state != "running" || requestTime == null) return null
+    val expectedEnd = order.expectedEnd ?: return null
+    if (!expectedEnd.isFinite() || expectedEnd <= 0.0) return null
+    val roundedEnd = Math.ceil(expectedEnd / 300.0) * 300.0
+    val epochSeconds = roundedEnd.toLong()
+    val endDate = Instant.ofEpochSecond(epochSeconds).atZone(zone).toLocalDate()
+    val requestDate = Instant.ofEpochSecond(requestTime).atZone(zone).toLocalDate()
+    return ExpectedEndPresentation(epochSeconds, endDate != requestDate)
+}
 
 fun planFraction(order: PlanOrder): Float {
     if (order.groups.isEmpty()) return 0f

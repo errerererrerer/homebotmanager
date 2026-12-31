@@ -12,8 +12,8 @@ android {
         applicationId = "com.errerererrerer.roost"
         minSdk = 28
         targetSdk = 37
-        versionCode = 21
-        versionName = "0.16.0"
+        versionCode = 22
+        versionName = "0.17.0"
     }
 
     buildFeatures {

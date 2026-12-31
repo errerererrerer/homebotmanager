@@ -62,7 +62,7 @@ class StatusModelsTest {
         }
     """.trimIndent()
     private val waitingOnlyJson = "{\"mode\":\"mixed\",\"bots\":[],\"queue_held\":false,\"group_running\":null,\"plan_progress\":{\"order\":null,\"waiting\":[{\"id\":\"20261231-050000\",\"plan\":\"plan-y.md\",\"reason\":\"queue\"}]}}"
-    private val nullGroupJson = "{\"mode\":\"mixed\",\"bots\":[],\"queue_held\":false,\"group_running\":false,\"plan_progress\":{\"order\":{\"id\":\"20261231-040000\",\"plan\":\"plan-x.md\",\"state\":null,\"groups\":[{\"id\":\"35b\",\"title\":\"Coder\",\"state\":null,\"step\":null,\"round\":null,\"elapsed_seconds\":null}]},\"waiting\":[]}}"
+    private val nullGroupJson = "{\"mode\":\"mixed\",\"bots\":[],\"queue_held\":false,\"group_running\":false,\"plan_progress\":{\"order\":{\"id\":\"20261231-040000\",\"plan\":\"plan-x.md\",\"state\":null,\"expected_end\":null,\"groups\":[{\"id\":\"35b\",\"title\":\"Coder\",\"state\":null,\"step\":null,\"round\":null,\"elapsed_seconds\":null,\"estimated_seconds\":null}]},\"waiting\":[]}}"
 
     private val expectedPlanProgress = PlanProgress(
         order = PlanOrder(
@@ -189,6 +189,9 @@ class StatusModelsTest {
             ),
             status.planProgress
         )
+        val parsedOrder = requireNotNull(status.planProgress?.order)
+        assertEquals(null, parsedOrder.expectedEnd)
+        assertEquals(null, parsedOrder.groups.single().estimatedSeconds)
     }
 
     @Test
@@ -261,6 +264,7 @@ class StatusModelsTest {
                   "state": "running",
                   "name": "Quarterly report",
                   "started": 1767323045,
+                  "expected_end": 1767323700.5,
                   "groups": [
                     {
                       "id": "35b",
@@ -269,6 +273,7 @@ class StatusModelsTest {
                       "started": 1767323100,
                       "ended": 1767323200,
                       "duration_seconds": 100,
+                      "estimated_seconds": 840.5,
                       "unknown_group_key": "ignored"
                     }
                   ],
@@ -302,6 +307,8 @@ class StatusModelsTest {
         assertEquals(1767323100L, group.started)
         assertEquals(1767323200L, group.ended)
         assertEquals(100L, group.durationSeconds)
+        assertEquals(840.5, group.estimatedSeconds)
+        assertEquals(1767323700.5, order.expectedEnd)
         assertEquals("Waiting report", waiting.name)
         assertEquals(1767323300L, waiting.started)
     }
@@ -320,6 +327,8 @@ class StatusModelsTest {
         assertEquals(null, group.started)
         assertEquals(null, group.ended)
         assertEquals(null, group.durationSeconds)
+        assertEquals(null, group.estimatedSeconds)
+        assertEquals(null, order.expectedEnd)
         assertEquals(null, waiting.name)
         assertEquals(null, waiting.started)
     }
@@ -337,6 +346,8 @@ class StatusModelsTest {
         assertEquals(null, group.started)
         assertEquals(null, group.ended)
         assertEquals(null, group.durationSeconds)
+        assertEquals(null, group.estimatedSeconds)
+        assertEquals(null, order.expectedEnd)
         assertEquals(null, waiting.name)
         assertEquals(null, waiting.started)
     }

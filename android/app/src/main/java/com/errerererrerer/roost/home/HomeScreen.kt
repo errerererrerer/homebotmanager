@@ -38,6 +38,7 @@ import com.errerererrerer.roost.notices.NoticeTarget
 import com.errerererrerer.roost.pairing.Pairing
 import com.errerererrerer.roost.security.ApprovalPrompt
 import com.errerererrerer.roost.status.BotEntry
+import com.errerererrerer.roost.status.PlanHistoryScreen
 import com.errerererrerer.roost.status.StatusScreen
 import com.errerererrerer.roost.status.StatusState
 import com.errerererrerer.roost.status.StatusViewModel
@@ -69,10 +70,11 @@ fun HomeScreen(
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     val showSettings = rememberSaveable { mutableStateOf(false) }
+    val showHistory = rememberSaveable { mutableStateOf(false) }
     val watchUnread = shouldWatchStatus(
         tab = HomeTab.CHAT,
         statusLoaded = statusState.status != null,
-        settingsOpen = showSettings.value
+        settingsOpen = showSettings.value || showHistory.value
     )
     // The activity ViewModelStore keeps one model for each device and bot key.
     val unreadByBot = bots.map { bot ->
@@ -113,6 +115,7 @@ fun HomeScreen(
     LaunchedEffect(noticeTarget) {
         if (noticeTarget != null) {
             showSettings.value = false
+            showHistory.value = false
         }
         when (val target = noticeTarget) {
             is NoticeTarget.Approvals -> {
@@ -139,11 +142,11 @@ fun HomeScreen(
     val watchStatus = shouldWatchStatus(
         tab = displayedTab,
         statusLoaded = statusState.status != null,
-        settingsOpen = showSettings.value
+        settingsOpen = showSettings.value || showHistory.value
     )
     val watchUsage = shouldWatchUsage(
         tab = selectedTab.value,
-        settingsOpen = showSettings.value
+        settingsOpen = showSettings.value || showHistory.value
     )
     val currentStatusInterval = statusInterval(displayedTab)
 
@@ -181,6 +184,7 @@ fun HomeScreen(
         requestedMode = requestedMode,
         showModeDialog = showModeDialog,
         showSettings = showSettings,
+        showHistory = showHistory,
         selectedTab = selectedTab,
         noticeTarget = noticeTarget,
         displayedTab = displayedTab,
@@ -218,6 +222,7 @@ private fun HomeContent(
     requestedMode: MutableState<String?>,
     showModeDialog: MutableState<Boolean>,
     showSettings: MutableState<Boolean>,
+    showHistory: MutableState<Boolean>,
     selectedTab: MutableState<HomeTab>,
     noticeTarget: NoticeTarget?,
     displayedTab: HomeTab,
@@ -237,16 +242,24 @@ private fun HomeContent(
                 onUnpair = onUnpair,
                 modifier = Modifier.weight(1f)
             )
+        } else if (showHistory.value) {
+            PlanHistoryScreen(
+                pairing = pairing,
+                container = container,
+                onBack = { showHistory.value = false },
+                modifier = Modifier.weight(1f)
+            )
         } else {
             HomeTopBar(
                 title = homeTabTitle(displayedTab),
                 onOpenSettings = { showSettings.value = true }
             )
         }
-        if (!showSettings.value && displayedTab == HomeTab.STATUS) {
+        if (!showSettings.value && !showHistory.value && displayedTab == HomeTab.STATUS) {
             StatusScreen(
                 viewModel = statusViewModel,
                 onPairAgain = onUnpair,
+                onOpenHistory = { showHistory.value = true },
                 modeCard = { currentMode, models ->
                     ModeCard(
                         state = modeState,
@@ -263,7 +276,7 @@ private fun HomeContent(
                 },
                 modifier = Modifier.weight(1f)
             )
-        } else if (!showSettings.value && displayedTab == HomeTab.CHAT) {
+        } else if (!showSettings.value && !showHistory.value && displayedTab == HomeTab.CHAT) {
             chatSaveableStateHolder.SaveableStateProvider(key = pairing.deviceId) {
                 ChatScreen(
                     pairing = pairing,
@@ -281,7 +294,7 @@ private fun HomeContent(
                     modifier = Modifier.weight(1f)
                 )
             }
-        } else if (!showSettings.value && displayedTab == HomeTab.USAGE) {
+        } else if (!showSettings.value && !showHistory.value && displayedTab == HomeTab.USAGE) {
             UsageScreen(
                 viewModel = usageViewModel,
                 onPairAgain = onUnpair,
@@ -289,7 +302,7 @@ private fun HomeContent(
                 botLabels = bots.associate { it.name to it.label },
                 modifier = Modifier.weight(1f)
             )
-        } else if (!showSettings.value && displayedTab == HomeTab.APPROVALS && approvalsEnabled) {
+        } else if (!showSettings.value && !showHistory.value && displayedTab == HomeTab.APPROVALS && approvalsEnabled) {
             ApprovalsScreen(
                 pairing = pairing,
                 container = container,
@@ -297,7 +310,7 @@ private fun HomeContent(
                 modifier = Modifier.weight(1f)
             )
         }
-        if (!showSettings.value) {
+        if (!showSettings.value && !showHistory.value) {
             HomeNavigationBar(
                 selected = displayedTab,
                 approvalsEnabled = approvalsEnabled,

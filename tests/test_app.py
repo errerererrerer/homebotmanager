@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi.testclient import TestClient
 
 from roost.__main__ import main
-from roost.app import create_app
+from roost.app import create_app, serve
 from roost.bot_client import BotReply
 from roost.config import Settings
 from roost.relay import TelegramRelay
@@ -106,13 +106,18 @@ def test_serve_uses_configured_address(tmp_path: Path) -> None:
 
     with (
         patch("roost.app.TelegramRelay.start", side_effect=lambda: events.append("relay")) as start_mock,
+        patch("roost.app.ResponseCollector") as collector_class,
         patch("roost.app.uvicorn.run", side_effect=lambda *args, **kwargs: events.append("server")) as run_mock,
     ):
+        collector_class.return_value.start.side_effect = lambda: events.append("collector-start")
+        collector_class.return_value.stop.side_effect = lambda: events.append("collector-stop")
         result = main(["serve", "--config", str(config)])
 
     assert result == 0
     start_mock.assert_called_once_with()
-    assert events == ["relay", "server"]
+    collector_class.return_value.start.assert_called_once_with()
+    collector_class.return_value.stop.assert_called_once_with()
+    assert events == ["relay", "collector-start", "server", "collector-stop"]
     run_mock.assert_called_once_with(ANY, host="127.0.0.1", port=8650, timeout_graceful_shutdown=5)
     app = run_mock.call_args.args[0]
     assert app.state.settings == Settings(
@@ -121,6 +126,43 @@ def test_serve_uses_configured_address(tmp_path: Path) -> None:
         bots_dir=tmp_path / "bots",
         state_dir=tmp_path / "state",
     )
+
+
+def test_create_app_does_not_start_response_collector(settings: Settings) -> None:
+    """Application construction stores but does not start the collector."""
+    with patch("roost.app.ResponseCollector") as collector_class:
+        app = create_app(settings)
+
+    collector_class.return_value.start.assert_not_called()
+    assert app.state.response_collector is collector_class.return_value
+
+
+def test_create_app_injects_existing_response_store(settings: Settings) -> None:
+    """Usage receives the collector's existing store rather than a second store."""
+    with (
+        patch("roost.app.ResponseCollector") as collector_class,
+        patch("roost.app.ResponseSummary") as summary_class,
+        patch("roost.app.UsageDependencies") as usage_class,
+    ):
+        create_app(settings)
+
+    names = tuple(bot.name for bot in settings.bots)
+    summary_class.assert_called_once_with(collector_class.return_value.store, names)
+    assert usage_class.call_args.kwargs["response_stats"] is summary_class.return_value
+
+
+def test_serve_stops_response_collector_when_server_fails(settings: Settings) -> None:
+    """A uvicorn failure still triggers collector shutdown."""
+    with (
+        patch("roost.app.ResponseCollector") as collector_class,
+        patch("roost.app.TelegramRelay.start"),
+        patch("roost.app.uvicorn.run", side_effect=RuntimeError("server failed")),
+    ):
+        with pytest.raises(RuntimeError, match="server failed"):
+            serve(settings)
+
+    collector_class.return_value.start.assert_called_once_with()
+    collector_class.return_value.stop.assert_called_once_with()
 
 
 def test_invalid_settings_exit_with_code_two(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

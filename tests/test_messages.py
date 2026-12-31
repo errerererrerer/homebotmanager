@@ -5,7 +5,7 @@ import sqlite3
 import time
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from cryptography.hazmat.primitives import hashes
@@ -24,6 +24,7 @@ from roost.messages import (
     NoteStyle,
     read_messages,
     read_notice_messages,
+    create_router,
     _fetch_rows,
 )
 from roost.security import (
@@ -132,6 +133,23 @@ def _message_headers(private_key: ec.EllipticCurvePrivateKey, path: str, nonce: 
         NONCE_HEADER: nonce,
         SIGNATURE_HEADER: base64.b64encode(signature).decode("ascii"),
     }
+
+
+def _stats_request(tmp_path: Path, response_stats: Mock, now: float, style: NoteStyle) -> dict[str, object]:
+    """Request one unsigned test router page with a controlled message age."""
+    app = FastAPI()
+    app.include_router(
+        create_router(
+            tmp_path / "bots",
+            style,
+            bots=("bot-coder",),
+            response_stats=response_stats,
+        )
+    )
+    with patch("roost.messages.time.time", return_value=now), TestClient(app) as client:
+        response = client.get("/v1/messages/bot-coder")
+    assert response.status_code == 200
+    return response.json()
 
 
 def test_messages_endpoint_returns_three_authors_with_integer_times(tmp_path: Path) -> None:
@@ -681,3 +699,76 @@ def test_read_notice_messages_defers_row_inserted_after_fetch(tmp_path: Path) ->
 
     assert first == NoticeMessagePage(messages=[], cursor=1, more=False, reset=False)
     assert second == NoticeMessagePage(messages=[BotMessage(2, "bot", "new", 200.0)], cursor=2, more=False, reset=False)
+
+
+def test_messages_endpoint_adds_stats_only_to_bot_messages(tmp_path: Path) -> None:
+    """A page reads one bot ID set and attaches stats only to the bot author."""
+    _create_database(
+        tmp_path / "bots" / "bot-coder" / "state.db",
+        [("telegram-session", "telegram")],
+        [
+            _row(1, "assistant", "bot answer", timestamp=100.0),
+            _row(2, "user", "question", platform="tg-2", timestamp=101.0),
+            _row(3, "user", "NOTE: report ASIDE hidden", timestamp=102.0),
+        ],
+    )
+    response_stats = Mock()
+    stats: dict[str, object] = {"output_tokens": 100, "tok_s": 50.0, "response_s": 2.0}
+    response_stats.messages.return_value = {1: stats}
+
+    result = _stats_request(tmp_path, response_stats, 100.0, NoteStyle("NOTE: ", " ASIDE"))
+
+    assert result == {
+        "messages": [
+            {"id": 1, "author": "bot", "text": "bot answer", "time": 100, "stats": stats},
+            {"id": 2, "author": "user", "text": "question", "time": 101},
+            {"id": 3, "author": "script", "text": "report", "time": 102},
+        ],
+        "last_id": 3,
+        "more": False,
+    }
+    response_stats.messages.assert_called_once_with("bot-coder", (1,))
+    response_stats.collect_now.assert_not_called()
+
+
+def test_messages_endpoint_refreshes_a_fresh_bot_message_without_numbers(tmp_path: Path) -> None:
+    """A fresh newest bot message triggers one refresh and one reread."""
+    _create_database(
+        tmp_path / "bots" / "bot-coder" / "state.db",
+        [("telegram-session", "telegram")],
+        [_row(1, "assistant", "bot answer", timestamp=100.0)],
+    )
+    response_stats = Mock()
+    stats: dict[str, object] = {"output_tokens": 100, "tok_s": 50.0, "response_s": 2.0}
+    response_stats.messages.side_effect = [{}, {1: stats}]
+
+    result = _stats_request(tmp_path, response_stats, 105.0, NoteStyle("", ""))
+
+    assert result == {
+        "messages": [{"id": 1, "author": "bot", "text": "bot answer", "time": 100, "stats": stats}],
+        "last_id": 1,
+        "more": False,
+    }
+    response_stats.collect_now.assert_called_once_with()
+    assert response_stats.messages.call_count == 2
+
+
+def test_messages_endpoint_does_not_wait_for_an_old_bot_message(tmp_path: Path) -> None:
+    """An old page keeps its current numbers without calling the collector."""
+    _create_database(
+        tmp_path / "bots" / "bot-coder" / "state.db",
+        [("telegram-session", "telegram")],
+        [_row(1, "assistant", "bot answer", timestamp=100.0)],
+    )
+    response_stats = Mock()
+    response_stats.messages.return_value = {}
+
+    result = _stats_request(tmp_path, response_stats, 1000.0, NoteStyle("", ""))
+
+    assert result == {
+        "messages": [{"id": 1, "author": "bot", "text": "bot answer", "time": 100}],
+        "last_id": 1,
+        "more": False,
+    }
+    response_stats.collect_now.assert_not_called()
+    response_stats.messages.assert_called_once_with("bot-coder", (1,))

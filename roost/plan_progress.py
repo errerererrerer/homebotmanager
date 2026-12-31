@@ -3,9 +3,10 @@
 import calendar
 import json
 import os
+import statistics
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, NamedTuple, cast
 
@@ -92,6 +93,26 @@ def _order_started(order_id: str) -> int | None:
         return None
 
 
+def _order_started_from_progress(order_id: str, progress: _ProgressSnapshot | None) -> int | None:
+    """Return the earliest known group start, falling back to the queue id."""
+    if progress is None:
+        return _order_started(order_id)
+    starts = [group.started for group in progress.groups if group.started is not None]
+    return min(starts) if starts else _order_started(order_id)
+
+
+def _history_duration(started: int | None, progress: _ProgressSnapshot | None) -> int | None:
+    """Calculate an order duration only from its known start and recorded end."""
+    if started is None or progress is None:
+        return None
+    ends = [group.ended for group in progress.groups if group.ended is not None]
+    if progress.updated is not None:
+        ends.append(progress.updated)
+    if not ends:
+        return None
+    return max(0, max(ends) - started)
+
+
 def _is_nullable_int(value: object) -> bool:
     """Accept null or a non-boolean nonnegative integer."""
     return value is None or (isinstance(value, int) and not isinstance(value, bool) and value >= 0)
@@ -100,6 +121,31 @@ def _is_nullable_int(value: object) -> bool:
 def _is_valid_round(value: object) -> bool:
     """Accept only a non-boolean integer from zero through five."""
     return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 5
+
+
+def _is_positive_int(value: object) -> bool:
+    """Accept only positive non-boolean integers for historical timings."""
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _done_action_times(value: object) -> list[tuple[int, int]]:
+    """Collect validated done action end times and durations from progress JSON."""
+    if not isinstance(value, dict):
+        return []
+    groups = value.get("groups")
+    if not isinstance(groups, list):
+        return []
+    actions: list[tuple[int, int]] = []
+    for group in groups:
+        if not isinstance(group, dict) or group.get("state") != "done":
+            continue
+        started, ended = group.get("started"), group.get("ended")
+        if not _is_positive_int(started) or not _is_positive_int(ended) or ended <= started:
+            continue
+        started = cast(int, started)
+        ended = cast(int, ended)
+        actions.append((ended, ended - started))
+    return actions
 
 
 def _parse_progress_group(value: object, expected_id: str) -> _ProgressGroup | None:
@@ -192,6 +238,8 @@ class PlanProgressReader:
 
     bots_dir: Path
     clock: Callable[[], float] = time.time
+    _estimate_cached_at: int | None = field(default=None, init=False, repr=False)
+    _estimated_seconds: float | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         """Derive planner paths from the injected bots directory."""
@@ -266,6 +314,39 @@ class PlanProgressReader:
         except (OSError, ValueError, RecursionError, TypeError):
             return None
 
+    def _progress_candidates(self) -> list[str]:
+        """Select thirty newest progress ids before validating any file."""
+        try:
+            names = os.listdir(self._queue_dir)
+        except OSError:
+            return []
+        order_ids: list[str] = []
+        for name in names:
+            if not name.endswith(".progress"):
+                continue
+            order_id = name.removesuffix(".progress")
+            if _ORDER_ID.fullmatch(order_id) is not None:
+                order_ids.append(order_id)
+        return sorted(order_ids, reverse=True)[:30]
+
+    def _read_estimated_seconds(self, request_time: int) -> float | None:
+        """Return a median cached for sixty seconds, including an empty result."""
+        if self._estimate_cached_at is not None and 0 <= request_time - self._estimate_cached_at < 60:
+            return self._estimated_seconds
+        actions: list[tuple[int, int]] = []
+        for order_id in self._progress_candidates():
+            try:
+                value = _read_json(self._queue_dir / f"{order_id}.progress")
+            except (OSError, ValueError, RecursionError, TypeError):
+                continue
+            actions.extend(_done_action_times(value))
+        actions.sort(key=lambda action: action[0], reverse=True)
+        recent = actions[:20]
+        estimated = statistics.median([duration for _, duration in recent]) if len(recent) >= 5 else None
+        self._estimate_cached_at = request_time
+        self._estimated_seconds = estimated
+        return estimated
+
     @staticmethod
     def _build_groups(
         spec: _OrderSpec,
@@ -308,7 +389,34 @@ class PlanProgressReader:
             return "stopped"
         return "done" if all(state == "done" for state in states) else None
 
-    def _build_order(self, selected: tuple[str, _Status, _OrderSpec], request_time: int) -> dict[str, object]:
+    @staticmethod
+    def _add_estimates(order: dict[str, object], estimated_seconds: float | None, request_time: int) -> None:
+        """Add optional estimates only to active groups and a running order."""
+        if estimated_seconds is None:
+            return
+        groups = cast(list[dict[str, object]], order["groups"])
+        for group in groups:
+            if group.get("state") in {"running", "waiting"}:
+                group["estimated_seconds"] = estimated_seconds
+        if order.get("state") != "running":
+            return
+        running_group = next((group for group in groups if group.get("state") == "running"), None)
+        if running_group is None:
+            return
+        started = running_group.get("started")
+        if not _is_positive_int(started):
+            return
+        started = cast(int, started)
+        waiting_count = sum(group.get("state") == "waiting" for group in groups)
+        elapsed = max(0, request_time - started)
+        order["expected_end"] = request_time + max(0, estimated_seconds - elapsed) + estimated_seconds * waiting_count
+
+    def _build_order(
+        self,
+        selected: tuple[str, _Status, _OrderSpec],
+        request_time: int,
+        estimated_seconds: float | None,
+    ) -> dict[str, object]:
         """Build one public order from its validated queue and plan snapshots."""
         order_id, status, spec = selected
         titles = self._read_titles(spec)
@@ -316,19 +424,92 @@ class PlanProgressReader:
         running = status.kind == "running"
         groups = self._build_groups(spec, titles, progress, running, request_time)
         state = "running" if running else self._finished_state(status, progress, [group["state"] for group in groups])
+        order = {
+            "id": order_id,
+            "plan": spec.plan,
+            "name": self._read_plan_name(spec),
+            "started": _order_started_from_progress(order_id, progress),
+            "state": state,
+            "groups": groups,
+        }
+        self._add_estimates(order, estimated_seconds, request_time)
+        return order
+
+    def _history_status(self, order_id: str) -> tuple[_Status, str | None] | None:
+        """Return only statuses that prove an order is finished or rejected."""
+        try:
+            status = _read_file(self._queue_dir / f"{order_id}.status").decode("utf-8").rstrip("\r\n")
+        except (OSError, ValueError):
+            return None
+        if status.startswith("rejected: "):
+            return _Status("finished"), "rejected"
+        classified = _classify_status(status, None)
+        if classified is None or classified.kind != "finished" or status.startswith("running: "):
+            return None
+        return classified, None
+
+    def _build_history_order(
+        self, order_id: str, status: _Status, forced_state: str | None
+    ) -> dict[str, object] | None:
+        """Build one historical order without using the current request clock."""
+        spec = self._read_spec(order_id)
+        if spec is None:
+            return None
+        titles = self._read_titles(spec)
+        progress = self._read_progress(order_id, spec)
+        groups = self._build_groups(spec, titles, progress, False, 0)
+        state = forced_state or self._finished_state(status, progress, [group["state"] for group in groups])
+        started = _order_started_from_progress(order_id, progress)
         return {
             "id": order_id,
             "plan": spec.plan,
             "name": self._read_plan_name(spec),
-            "started": _order_started(order_id),
+            "started": started,
             "state": state,
+            "duration_seconds": _history_duration(started, progress),
             "groups": groups,
         }
+
+    def history(self, before: str | None = None, limit: int = 20) -> dict[str, object]:
+        """Return one newest-first page of finished and rejected orders."""
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 50:
+            raise ValueError("history limit must be between 1 and 50")
+        if before is not None and (not isinstance(before, str) or _ORDER_ID.fullmatch(before) is None):
+            raise ValueError("invalid history cursor")
+        try:
+            names = os.listdir(self._queue_dir)
+        except OSError:
+            return {"orders": [], "next_before": None, "more": False}
+        order_ids = sorted(
+            (name[:-5] for name in names if name.endswith(".json") and _ORDER_ID.fullmatch(name[:-5]) is not None),
+            reverse=True,
+        )
+        if before is not None:
+            order_ids = [order_id for order_id in order_ids if order_id < before]
+        finished: list[tuple[str, _Status, str | None]] = []
+        for order_id in order_ids:
+            snapshot = self._history_status(order_id)
+            if snapshot is not None:
+                status, forced_state = snapshot
+                finished.append((order_id, status, forced_state))
+        orders: list[dict[str, object]] = []
+        more = False
+        for index, (order_id, status, forced_state) in enumerate(finished):
+            order = self._build_history_order(order_id, status, forced_state)
+            if order is None:
+                continue
+            orders.append(order)
+            if len(orders) == limit:
+                more = index + 1 < len(finished)
+                break
+        next_before = orders[-1]["id"] if orders else None
+        return {"orders": orders, "next_before": next_before, "more": more}
 
     def read(self, group_running: bool | None, request_time: int | None = None) -> dict[str, object]:
         """Return one displayed order and waiting orders from a fresh snapshot."""
         if request_time is None:
             request_time = int(self.clock())
+        estimated_seconds = self._read_estimated_seconds(request_time)
         statuses: list[tuple[str, _Status]] = []
         waiting: list[dict[str, object]] = []
         for order_id in self._candidate_ids():
@@ -349,6 +530,6 @@ class PlanProgressReader:
                         }
                     )
         selected = self._select_order(statuses)
-        order = self._build_order(selected, request_time) if selected is not None else None
+        order = self._build_order(selected, request_time, estimated_seconds) if selected is not None else None
         waiting.sort(key=lambda item: item["id"])
         return {"order": order, "waiting": waiting}

@@ -16,9 +16,12 @@ from .hardware import read_cpu, read_cpu_temperature, read_memory
 from .gpus import GpuReadings, read_gpus
 from .model_speed import read_model_speed
 from .plug import read_plug
+from .response_summary import ResponseSummary
 from .status import CommandRunner
 from .token_history import TokenHistory
 from .tokens import TokenUsage, all_tokens, day_start
+
+_RESPONSE_STATS_ERRORS = (OSError, sqlite3.Error, ArithmeticError, LookupError, ValueError, TypeError, RuntimeError)
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,7 @@ class UsageDependencies(_UsageDependenciesBase):
     bots: tuple[str, ...] = tuple(bot.name for bot in DEFAULT_BOTS)
     model_url: str = ""
     token_history: TokenHistory | None = None
+    response_stats: ResponseSummary | None = None
 
 
 def _token_row(bot: str, usage: TokenUsage | None) -> dict[str, object]:
@@ -81,6 +85,16 @@ def _safe_read(reader: Callable[[], object]) -> object:
     try:
         return reader()
     except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _read_response_stats(reader: ResponseSummary | None) -> dict[str, object] | None:
+    """Return optional response statistics without exposing store failures."""
+    if reader is None:
+        return None
+    try:
+        return reader.read()
+    except _RESPONSE_STATS_ERRORS:
         return None
 
 
@@ -135,6 +149,7 @@ def collect_usage(dependencies: UsageDependencies) -> dict[str, object]:
         "cpu_temperature_c": _safe_read(partial(read_cpu_temperature, dependencies.powercap_dir.parent / "hwmon")),
         "model_speed": read_model_speed(dependencies.model_url, dependencies.sleep, time.monotonic),
         "uptime_seconds": _read_uptime(dependencies.proc_dir),
+        "response_stats": _read_response_stats(dependencies.response_stats),
     }
 
 

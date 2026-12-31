@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
 from .bots import BotRegistry, BotStatus
 from .config import ModelConfig, Settings
@@ -95,6 +95,26 @@ def create_router(
     router = APIRouter()
     model_configs = settings.models
     bot_labels = {bot.name: bot.label for bot in settings.bots}
+    progress_reader = (
+        PlanProgressReader(settings.bots_dir, clock=clock)
+        if clock is not None
+        else PlanProgressReader(settings.bots_dir)
+    )
+
+    @router.get("/v1/status/history")
+    def get_status_history(
+        before: str | None = Query(default=None, pattern=r"\d{8}-\d{6}"),
+        limit: int = Query(default=20, ge=1, le=50),
+    ) -> dict[str, object]:
+        """Return a page of finished orders without reading the current status."""
+        if not settings.approvals:
+            return {"orders": [], "next_before": None, "more": False}
+        try:
+            return progress_reader.history(before=before, limit=limit)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="invalid request") from exc
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail="internal error") from exc
 
     @router.get("/v1/status")
     def get_status() -> dict[str, object]:
@@ -104,11 +124,7 @@ def create_router(
             services = service_states(runner, models=model_configs)
             bots = registry.statuses()
             group_state = group_running(runner) if settings.approvals else None
-            plan_progress = (
-                PlanProgressReader(settings.bots_dir).read(group_state, request_time=request_time)
-                if settings.approvals
-                else None
-            )
+            plan_progress = progress_reader.read(group_state, request_time=request_time) if settings.approvals else None
             return {
                 "request_time": request_time,
                 "mode": current_mode(services, bots, models=model_configs),
