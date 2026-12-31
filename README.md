@@ -153,7 +153,7 @@ The referenced plan is stored in `<bots_dir>/bot-planner/plans/`, and its name m
 **Purpose:** second description
 ```
 
-Create `<bots_dir>/planner-dispatch.hold` to hold the dispatcher queue. Its existence is reported as `queue_held` in `/v1/status` when approvals are enabled; `/v1/status` also reports `group_running`. Use `.venv/bin/python -m roost decision <id> --config ~/.config/roost/roost.toml` to read a verified saved decision. The first valid decision counts, and the command never starts an order.
+Create `<bots_dir>/planner-dispatch.hold` to hold the dispatcher queue. Its existence is reported as `queue_held` in `/v1/status` when approvals are enabled; `/v1/status` also reports `group_running`. The Status tab shows the current plan and the state of its groups from `queue/<id>.progress`, and shows only the group titles when that file is missing. Use `.venv/bin/python -m roost decision <id> --config ~/.config/roost/roost.toml` to read a verified saved decision. The first valid decision counts, and the command never starts an order.
 
 ## Running the server
 

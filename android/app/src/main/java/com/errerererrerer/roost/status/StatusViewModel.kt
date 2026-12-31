@@ -3,6 +3,7 @@ package com.errerererrerer.roost.status
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.errerererrerer.roost.http.ApiResult
+import com.errerererrerer.roost.home.HomeTab
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +22,11 @@ data class StatusState(
     val loading: Boolean = false,
     val error: StatusError? = null
 )
+
+internal fun statusInterval(tab: HomeTab): Long = when (tab) {
+    HomeTab.STATUS -> 5_000
+    HomeTab.CHAT, HomeTab.APPROVALS, HomeTab.USAGE -> 15_000
+}
 
 class StatusViewModel(
     private val store: BotListStore? = null,
@@ -55,10 +61,10 @@ class StatusViewModel(
         viewModelScope.launch { refreshOnce() }
     }
 
-    suspend fun watch() {
+    suspend fun watch(intervalMillis: Long = 15_000) {
         while (true) {
             refreshOnce()
-            delay(15_000)
+            delay(intervalMillis)
         }
     }
 

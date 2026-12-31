@@ -1,6 +1,7 @@
 package com.errerererrerer.roost.status
 
 import com.errerererrerer.roost.http.ApiResult
+import com.errerererrerer.roost.home.HomeTab
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +49,10 @@ class StatusViewModelTest {
     private val validStatus = ServerStatus("mistral", emptyList(), false, false)
     private val serverBody = "{\"mode\":\"custom\",\"services\":{\"custom.service\":\"active\"},\"models\":[{\"id\":\"custom\",\"label\":\"Custom\"}],\"bots\":[{\"name\":\"bot-one\",\"state\":\"running\",\"tasks\":1,\"label\":\"One\"}],\"queue_held\":false,\"group_running\":false,\"approvals\":true}"
     private val serverEntry = BotEntry("bot-one", "One")
+    private val progressBody = "{\"mode\":\"mistral\",\"bots\":[],\"queue_held\":false,\"group_running\":null,\"plan_progress\":{\"order\":null,\"waiting\":[{\"id\":\"20261231-050000\",\"plan\":\"plan-y.md\",\"reason\":\"queue\"}]}}"
+    private val expectedProgress = PlanProgress(
+        waiting = listOf(WaitingOrder("20261231-050000", "plan-y.md", "queue"))
+    )
 
     private fun TestScope.useStatusTestMain() {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
@@ -80,6 +85,61 @@ class StatusViewModelTest {
         advanceTimeBy(60_000)
         runCurrent()
         assertEquals(2, requests)
+    }
+
+    @Test
+    fun watchUsesRequestedIntervalUntilCancelled() = runTest {
+        useStatusTestMain()
+        val requestTimes = mutableListOf<Long>()
+        val viewModel = StatusViewModel {
+            requestTimes += testScheduler.currentTime
+            ApiResult.Success(validBody)
+        }
+
+        val watcher = launch { viewModel.watch(5_000) }
+        runCurrent()
+        assertEquals(listOf(0L), requestTimes)
+
+        advanceTimeBy(4_999)
+        runCurrent()
+        assertEquals(listOf(0L), requestTimes)
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf(0L, 5_000L), requestTimes)
+
+        watcher.cancel()
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(listOf(0L, 5_000L), requestTimes)
+    }
+
+    @Test
+    fun statusIntervalUsesFiveSecondsOnlyForStatusTab() {
+        assertEquals(5_000L, statusInterval(HomeTab.STATUS))
+        assertEquals(15_000L, statusInterval(HomeTab.CHAT))
+        assertEquals(15_000L, statusInterval(HomeTab.APPROVALS))
+        assertEquals(15_000L, statusInterval(HomeTab.USAGE))
+    }
+
+    @Test
+    fun offlineAfterSuccessRetainsPlanProgress() = runTest {
+        useStatusTestMain()
+        var result: ApiResult = ApiResult.Success(progressBody)
+        val viewModel = StatusViewModel { result }
+        viewModel.refresh()
+        advanceUntilIdle()
+        val before = requireNotNull(viewModel.state.value.status)
+        assertEquals(expectedProgress, before.planProgress)
+
+        result = ApiResult.Offline
+        viewModel.refresh()
+        advanceUntilIdle()
+        val after = requireNotNull(viewModel.state.value.status)
+        assertEquals(expectedProgress, after.planProgress)
+        assertEquals(before, after)
+        assertEquals(StatusError.OFFLINE, viewModel.state.value.error)
     }
 
     @Test

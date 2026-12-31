@@ -347,17 +347,17 @@ class ModeViewModelTest {
     }
 
     @Test
-    fun modelResourcesUseNamedLabelWithoutOldKeys() {
+    fun modelResourcesUseStateLabelsWithoutOldKeys() {
         val directories = mutableListOf("values")
         if (File("src/main/res/values-pl").exists()) {
             directories += "values-pl"
         }
         directories.forEach { directory ->
             val text = File("src/main/res/$directory/strings.xml").readText()
-            assertEquals(
-                true,
-                text.contains("<string name=\"model_named\">Model: %1\$s</string>")
-            )
+            assertEquals(true, text.contains("<string name=\"model_active\">"))
+            assertEquals(true, text.contains("<string name=\"model_inactive\">"))
+            assertEquals(true, text.contains("<string name=\"model_unknown\">"))
+            assertEquals(false, text.contains("<string name=\"model_named\">"))
         }
     }
 

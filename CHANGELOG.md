@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.13.0] - 2026-12-31
+
+A clearer Status tab.
+
+### Added
+
+- The Status tab shows the current plan: how many groups are done, the state of every group, and the step, round and time of the group in progress
+- Orders that wait for approval or in the queue are listed below the plan
+- Each model shows whether it is running
+
+### Changed
+
+- Bots and models are short rows, and language, notifications and unpairing scroll with the tab
+- An open Status tab refreshes every 5 seconds
+
 ## [0.12.0] - 2026-12-31
 
 Languages and a new name.

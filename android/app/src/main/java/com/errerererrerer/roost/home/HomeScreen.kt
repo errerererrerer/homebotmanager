@@ -1,10 +1,10 @@
 package com.errerererrerer.roost.home
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
@@ -47,6 +47,7 @@ import com.errerererrerer.roost.status.BotEntry
 import com.errerererrerer.roost.status.StatusScreen
 import com.errerererrerer.roost.status.StatusState
 import com.errerererrerer.roost.status.StatusViewModel
+import com.errerererrerer.roost.status.statusInterval
 import com.errerererrerer.roost.usage.UsageScreen
 import com.errerererrerer.roost.usage.UsageViewModel
 
@@ -134,11 +135,12 @@ fun HomeScreen(
     val watchStatus = displayedTab == HomeTab.STATUS ||
         displayedTab == HomeTab.CHAT || statusState.status == null
     val watchUsage = selectedTab.value == HomeTab.USAGE
+    val currentStatusInterval = statusInterval(displayedTab)
 
-    LaunchedEffect(lifecycleOwner, statusViewModel, watchStatus) {
+    LaunchedEffect(lifecycleOwner, statusViewModel, watchStatus, currentStatusInterval) {
         if (watchStatus) {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                statusViewModel.watch()
+                statusViewModel.watch(currentStatusInterval)
             }
         }
     }
@@ -235,23 +237,30 @@ private fun HomeContent(
                         modifier = Modifier.fillMaxWidth()
                     )
                 },
+                footer = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        LanguageSelector(
+                            languageManager = languageManager,
+                            onSelect = onLanguageChange,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        NoticeCard(
+                            store = container.noticeStore,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = { showUnpairDialog.value = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(text = stringResource(R.string.unpair))
+                        }
+                    }
+                },
                 modifier = Modifier.weight(1f)
             )
-            LanguageSelector(
-                languageManager = languageManager,
-                onSelect = onLanguageChange,
-                modifier = Modifier.fillMaxWidth().padding(16.dp)
-            )
-            NoticeCard(
-                store = container.noticeStore,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Button(
-                onClick = { showUnpairDialog.value = true },
-                modifier = Modifier.fillMaxWidth().padding(16.dp)
-            ) {
-                Text(text = stringResource(R.string.unpair))
-            }
         } else if (displayedTab == HomeTab.CHAT) {
             chatSaveableStateHolder.SaveableStateProvider(key = pairing.deviceId) {
                 ChatScreen(

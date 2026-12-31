@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 
 from .bots import BotRegistry, BotStatus
 from .config import ModelConfig, Settings
+from .plan_progress import PlanProgressReader
 
 CommandRunner = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -98,10 +99,15 @@ def create_router(settings: Settings, registry: BotRegistry, runner: CommandRunn
         try:
             services = service_states(runner, models=model_configs)
             bots = registry.statuses()
+            group_state = group_running(runner) if settings.approvals else None
+            plan_progress = PlanProgressReader(settings.bots_dir).read(group_state) if settings.approvals else None
             return {
                 "mode": current_mode(services, bots, models=model_configs),
                 "services": services,
-                "models": [{"id": model.id, "label": model.label} for model in model_configs],
+                "models": [
+                    {"id": model.id, "label": model.label, "state": services.get(model.service, "unknown")}
+                    for model in model_configs
+                ],
                 "bots": [
                     {
                         "name": bot.name,
@@ -112,7 +118,8 @@ def create_router(settings: Settings, registry: BotRegistry, runner: CommandRunn
                     for bot in bots
                 ],
                 "queue_held": queue_held(settings.bots_dir) if settings.approvals else False,
-                "group_running": group_running(runner) if settings.approvals else None,
+                "group_running": group_state,
+                "plan_progress": plan_progress,
                 "approvals": settings.approvals,
                 "photos": settings.photos,
             }

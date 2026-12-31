@@ -1,6 +1,7 @@
 """Tests for server status collection and its signed status endpoint."""
 
 import base64
+import json
 import subprocess
 import time
 from dataclasses import replace
@@ -232,6 +233,20 @@ def _settings(tmp_path: Path) -> Settings:
     )
 
 
+def _write_status_order(settings: Settings, progress: str | None = None) -> None:
+    """Create one real queue order for status route tests."""
+    queue = settings.bots_dir / "bot-planner" / "queue"
+    plans = queue.parent / "plans"
+    queue.mkdir(parents=True)
+    plans.mkdir()
+    order_id = "20261231-040000"
+    (queue / f"{order_id}.json").write_text(json.dumps({"plan": "plan-x.md", "groups": ["35b"]}), encoding="utf-8")
+    (queue / f"{order_id}.status").write_text("running: worker\n", encoding="utf-8")
+    if progress is not None:
+        (queue / f"{order_id}.progress").write_text(progress, encoding="utf-8")
+    (plans / "plan-x.md").write_text("## Group 35b — Coder\n**Goal:** write code\n", encoding="utf-8")
+
+
 def _five_statuses() -> list[BotStatus]:
     """Return five deterministic registry statuses for response assertions."""
     return [
@@ -248,7 +263,10 @@ def _expected_status() -> dict[str, object]:
     return {
         "mode": "first",
         "services": {"first.service": "active", "second.service": "inactive"},
-        "models": [{"id": "first", "label": "first"}, {"id": "second", "label": "second"}],
+        "models": [
+            {"id": "first", "label": "first", "state": "active"},
+            {"id": "second", "label": "second", "state": "inactive"},
+        ],
         "bots": [
             {"name": "bot-planner", "state": "running", "tasks": 2, "label": "bot-planner"},
             {"name": "bot-coder", "state": "running", "tasks": 1, "label": "bot-coder"},
@@ -258,6 +276,7 @@ def _expected_status() -> dict[str, object]:
         ],
         "queue_held": True,
         "group_running": True,
+        "plan_progress": {"order": None, "waiting": []},
         "approvals": True,
         "photos": False,
     }
@@ -301,6 +320,7 @@ def test_status_route_with_no_models_returns_empty_collections(tmp_path: Path) -
         "bots": [],
         "queue_held": False,
         "group_running": False,
+        "plan_progress": {"order": None, "waiting": []},
         "approvals": True,
         "photos": False,
     }
@@ -308,15 +328,16 @@ def test_status_route_with_no_models_returns_empty_collections(tmp_path: Path) -
 
 
 def test_status_route_with_approvals_disabled_skips_queue_checks(tmp_path: Path) -> None:
-    """Disabled approvals hide queue state without invoking pgrep."""
+    """Disabled approvals hide queue state without invoking pgrep or reading progress."""
     settings = replace(_settings(tmp_path), models=(), approvals=False)
-    settings.bots_dir.mkdir()
+    _write_status_order(settings)
     (settings.bots_dir / "planner-dispatch.hold").touch()
     registry = Mock(statuses=Mock(return_value=[]))
     runner = Mock()
 
-    with _route_client(settings, registry, runner) as client:
-        response = client.get("/v1/status")
+    with patch("roost.plan_progress.PlanProgressReader.read", return_value={"order": None, "waiting": []}) as read:
+        with _route_client(settings, registry, runner) as client:
+            response = client.get("/v1/status")
 
     assert response.status_code == 200
     assert response.json() == {
@@ -326,10 +347,56 @@ def test_status_route_with_approvals_disabled_skips_queue_checks(tmp_path: Path)
         "bots": [],
         "queue_held": False,
         "group_running": None,
+        "plan_progress": None,
         "approvals": False,
         "photos": False,
     }
+    read.assert_not_called()
     runner.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("returncode", "expected_running", "expected_order_state", "progress"),
+    [
+        (0, True, "running", None),
+        (1, False, "stopped", None),
+        (0, True, "running", "{"),
+    ],
+)
+def test_status_route_reads_plan_progress_with_one_pgrep(
+    tmp_path: Path, returncode: int, expected_running: bool, expected_order_state: str, progress: str | None
+) -> None:
+    """The route shares one pgrep result and tolerates an invalid progress file."""
+    settings = replace(_settings(tmp_path), models=())
+    _write_status_order(settings, progress=progress)
+    registry = Mock(statuses=Mock(return_value=[]))
+    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=returncode, stdout=""))
+
+    with _route_client(settings, registry, runner) as client:
+        response = client.get("/v1/status")
+
+    assert response.status_code == 200
+    assert response.json()["group_running"] is expected_running
+    assert response.json()["plan_progress"] == {
+        "order": {
+            "id": "20261231-040000",
+            "plan": "plan-x.md",
+            "state": expected_order_state,
+            "groups": [
+                {
+                    "id": "35b",
+                    "title": "Coder",
+                    "state": None,
+                    "step": None,
+                    "round": None,
+                    "elapsed_seconds": None,
+                }
+            ],
+        },
+        "waiting": [],
+    }
+    assert runner.call_count == 1
+    assert runner.call_args.args[0][0] == "pgrep"
 
 
 def test_status_route_uses_configured_labels_without_commands(tmp_path: Path) -> None:
@@ -354,10 +421,45 @@ def test_status_route_uses_configured_labels_without_commands(tmp_path: Path) ->
     assert response.status_code == 200
     payload = response.json()
     assert payload["mode"] == "custom"
-    assert payload["models"] == [{"id": "custom", "label": "Custom label"}]
+    assert payload["models"] == [{"id": "custom", "label": "Custom label", "state": "active"}]
     assert payload["bots"] == [
         {"name": "bot-coder", "state": "running", "tasks": 1, "label": "Coder label"},
         {"name": "other", "state": "stopped", "tasks": None, "label": "other"},
+    ]
+
+
+def test_status_route_exposes_model_states_without_extra_queries(tmp_path: Path) -> None:
+    """Each model exposes its existing service state without another systemctl query."""
+    models = (
+        _model("active", "active.service"),
+        _model("inactive", "inactive.service"),
+        _model("unknown", "unknown.service"),
+    )
+    settings = replace(_settings(tmp_path), models=models)
+    registry = Mock(statuses=Mock(return_value=[]))
+    runner = Mock(
+        side_effect=[
+            subprocess.CompletedProcess(args=[], returncode=0, stdout="active\n"),
+            subprocess.CompletedProcess(args=[], returncode=3, stdout="inactive\n"),
+            subprocess.TimeoutExpired(cmd=["systemctl"], timeout=5.0),
+            subprocess.CompletedProcess(args=[], returncode=1, stdout=""),
+        ]
+    )
+
+    with _route_client(settings, registry, runner) as client:
+        response = client.get("/v1/status")
+
+    assert response.status_code == 200
+    assert response.json()["models"] == [
+        {"id": "active", "label": "active", "state": "active"},
+        {"id": "inactive", "label": "inactive", "state": "inactive"},
+        {"id": "unknown", "label": "unknown", "state": "unknown"},
+    ]
+    assert [item.args[0][0] for item in runner.call_args_list] == [
+        "systemctl",
+        "systemctl",
+        "systemctl",
+        "pgrep",
     ]
 
 

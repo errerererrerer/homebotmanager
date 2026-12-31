@@ -27,6 +27,64 @@ class StatusModelsTest {
     private val extendedStatusJson = "{\"mode\":\"custom\",\"services\":{\"custom.service\":\"active\"},\"models\":[{\"id\":\"custom\",\"label\":\"Custom\"}],\"bots\":[{\"name\":\"bot-one\",\"state\":\"running\",\"tasks\":1,\"label\":\"One\"}],\"queue_held\":false,\"group_running\":false,\"approvals\":true}"
     private val extendedStatusJsonApprovalsDisabled = "{\"mode\":\"custom\",\"services\":{\"custom.service\":\"active\"},\"models\":[{\"id\":\"custom\",\"label\":\"Custom\"}],\"bots\":[{\"name\":\"bot-one\",\"state\":\"running\",\"tasks\":1,\"label\":\"One\"}],\"queue_held\":false,\"group_running\":null,\"approvals\":false}"
 
+    private val planProgressJson = """
+        {
+          "mode": "first",
+          "services": {"first.service": "active"},
+          "models": [{"id": "first", "label": "first", "state": "active"}],
+          "bots": [],
+          "queue_held": true,
+          "group_running": true,
+          "plan_progress": {
+            "order": {
+              "id": "20261231-040000",
+              "plan": "plan-x.md",
+              "state": "running",
+              "groups": [
+                {
+                  "id": "35b",
+                  "title": "Coder",
+                  "state": "running",
+                  "step": "review",
+                  "round": 2,
+                  "elapsed_seconds": 720,
+                  "unknown_group_key": "ignored"
+                }
+              ],
+              "unknown_order_key": "ignored"
+            },
+            "waiting": [
+              {"id": "20261231-050000", "plan": "plan-y.md", "reason": "approval", "unknown_waiting_key": true}
+            ],
+            "unknown_progress_key": "ignored"
+          },
+          "unknown_status_key": "ignored"
+        }
+    """.trimIndent()
+    private val waitingOnlyJson = "{\"mode\":\"mixed\",\"bots\":[],\"queue_held\":false,\"group_running\":null,\"plan_progress\":{\"order\":null,\"waiting\":[{\"id\":\"20261231-050000\",\"plan\":\"plan-y.md\",\"reason\":\"queue\"}]}}"
+    private val nullGroupJson = "{\"mode\":\"mixed\",\"bots\":[],\"queue_held\":false,\"group_running\":false,\"plan_progress\":{\"order\":{\"id\":\"20261231-040000\",\"plan\":\"plan-x.md\",\"state\":null,\"groups\":[{\"id\":\"35b\",\"title\":\"Coder\",\"state\":null,\"step\":null,\"round\":null,\"elapsed_seconds\":null}]},\"waiting\":[]}}"
+
+    private val expectedPlanProgress = PlanProgress(
+        order = PlanOrder(
+            id = "20261231-040000",
+            plan = "plan-x.md",
+            state = "running",
+            groups = listOf(
+                PlanGroup(
+                    id = "35b",
+                    title = "Coder",
+                    state = "running",
+                    step = "review",
+                    round = 2,
+                    elapsedSeconds = 720
+                )
+            )
+        ),
+        waiting = listOf(
+            WaitingOrder(id = "20261231-050000", plan = "plan-y.md", reason = "approval")
+        )
+    )
+
     private val expectedStatus = ServerStatus(
         mode = "mistral",
         bots = listOf(
@@ -75,6 +133,62 @@ class StatusModelsTest {
         assertEquals(false, disabled?.approvals)
         assertEquals(null, disabled?.groupRunning)
         assertEquals(listOf(ModelInfo("custom", "Custom")), disabled?.models)
+    }
+
+    @Test
+    fun parsesPlanProgressAndModelStateWithUnknownKeys() {
+        val status = requireNotNull(parseStatus(planProgressJson))
+
+        assertEquals(expectedPlanProgress, status.planProgress)
+        assertEquals(listOf(ModelInfo("first", "first", "active")), status.models)
+    }
+
+    @Test
+    fun olderResponseKeepsPlanProgressAndModelStateDefaults() {
+        val status = requireNotNull(parseStatus(extendedStatusJson))
+
+        assertEquals(null, status.planProgress)
+        assertEquals(listOf(ModelInfo("custom", "Custom")), status.models)
+    }
+
+    @Test
+    fun parsesWaitingOrderWhenOrderIsNull() {
+        val status = requireNotNull(parseStatus(waitingOnlyJson))
+
+        assertEquals(
+            PlanProgress(
+                waiting = listOf(
+                    WaitingOrder(id = "20261231-050000", plan = "plan-y.md", reason = "queue")
+                )
+            ),
+            status.planProgress
+        )
+    }
+
+    @Test
+    fun parsesNullableGroupFields() {
+        val status = requireNotNull(parseStatus(nullGroupJson))
+
+        assertEquals(
+            PlanProgress(
+                order = PlanOrder(
+                    id = "20261231-040000",
+                    plan = "plan-x.md",
+                    state = null,
+                    groups = listOf(
+                        PlanGroup(
+                            id = "35b",
+                            title = "Coder",
+                            state = null,
+                            step = null,
+                            round = null,
+                            elapsedSeconds = null
+                        )
+                    )
+                )
+            ),
+            status.planProgress
+        )
     }
 
     @Test

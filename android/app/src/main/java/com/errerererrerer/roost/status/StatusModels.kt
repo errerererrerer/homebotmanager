@@ -15,13 +15,45 @@ data class BotInfo(
 @Serializable
 data class ModelInfo(
     val id: String,
-    val label: String
+    val label: String,
+    val state: String? = null
 )
 
 @Serializable
 data class BotEntry(
     val name: String,
     val label: String
+)
+
+@Serializable
+data class PlanProgress(
+    val order: PlanOrder? = null,
+    val waiting: List<WaitingOrder> = emptyList()
+)
+
+@Serializable
+data class PlanOrder(
+    val id: String,
+    val plan: String,
+    val state: String? = null,
+    val groups: List<PlanGroup> = emptyList()
+)
+
+@Serializable
+data class PlanGroup(
+    val id: String,
+    val title: String,
+    val state: String? = null,
+    val step: String? = null,
+    val round: Int? = null,
+    @SerialName("elapsed_seconds") val elapsedSeconds: Long? = null
+)
+
+@Serializable
+data class WaitingOrder(
+    val id: String,
+    val plan: String,
+    val reason: String
 )
 
 private val botNamePattern = Regex("^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -34,7 +66,8 @@ data class ServerStatus(
     @SerialName("group_running") val groupRunning: Boolean?,
     val models: List<ModelInfo> = emptyList(),
     val approvals: Boolean = true,
-    val photos: Boolean? = null
+    val photos: Boolean? = null,
+    @SerialName("plan_progress") val planProgress: PlanProgress? = null
 ) {
     fun botEntries(): List<BotEntry> {
         val seen = mutableSetOf<String>()
