@@ -1,14 +1,9 @@
-"""Read CPU, memory and GPU usage without exposing local error details."""
+"""Read CPU and memory usage without exposing local error details."""
 
-import csv
-import math
 import re
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-
-from .status import CommandRunner
 
 _EnergySample = tuple[int, int | None]
 
@@ -53,6 +48,51 @@ def _read_cpu_sample(path: Path) -> _CpuSample | None:
         elif name.startswith("cpu") and name[3:].isascii() and name[3:].isdigit():
             cores[int(name[3:])] = row
     return _CpuSample(total=total, idle=idle, cores=cores)
+
+
+def _cpuinfo_entries(text: str) -> list[dict[str, str]]:
+    """Split cpuinfo into entries delimited by blank lines or processor fields."""
+    entries: list[dict[str, str]] = []
+    current: dict[str, str] = {}
+    for line in text.splitlines():
+        if not line.strip():
+            if current:
+                entries.append(current)
+                current = {}
+            continue
+        key, separator, value = line.partition(":")
+        if not separator:
+            continue
+        key = key.strip()
+        if key == "processor" and current:
+            entries.append(current)
+            current = {}
+        current[key] = value.strip()
+    if current:
+        entries.append(current)
+    return entries
+
+
+def _parse_cpuinfo(text: str) -> tuple[str | None, int | None]:
+    """Extract the first processor name and the number of distinct physical cores."""
+    entries = _cpuinfo_entries(text)
+    name = next((entry["model name"] for entry in entries if entry.get("model name")), None)
+    cores: set[tuple[str | None, str]] = set()
+    for entry in entries:
+        core_id = entry.get("core id")
+        if not core_id:
+            return name, None
+        physical_id = entry.get("physical id") or None
+        cores.add((physical_id, core_id))
+    return name, len(cores) if cores else None
+
+
+def _read_cpu_info(path: Path) -> tuple[str | None, int | None]:
+    """Read cpuinfo without letting a missing or invalid file hide CPU usage."""
+    try:
+        return _parse_cpuinfo(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError):
+        return None, None
 
 
 def _counters_percent(first: tuple[int, int], second: tuple[int, int]) -> int:
@@ -102,6 +142,7 @@ def read_cpu(
 ) -> dict[str, object]:
     """Sample total CPU, numeric core order and package power over half a second."""
     started = clock()
+    name, core_count = _read_cpu_info(proc_dir / "cpuinfo")
     first_cpu = _read_cpu_sample(proc_dir / "stat")
     first_energy = _read_energy(powercap_dir)
     sleep(0.5)
@@ -119,7 +160,24 @@ def read_cpu(
                 (first_cpu.total, first_cpu.idle),
                 (second_cpu.total, second_cpu.idle),
             )
-    return {"percent": percent, "cores": cores, "watts": _read_watts(first_energy, second_energy, elapsed)}
+    return {
+        "percent": percent,
+        "cores": cores,
+        "watts": _read_watts(first_energy, second_energy, elapsed),
+        "name": name,
+        "core_count": core_count,
+    }
+
+
+def _read_millidegrees(path: Path) -> float | None:
+    """Read a bounded millidegree temperature from one input file."""
+    try:
+        millidegrees = int(path.read_text(encoding="utf-8").strip())
+    except (OSError, UnicodeError, ValueError):
+        return None
+    if 0 <= millidegrees <= 150_000:
+        return millidegrees / 1000
+    return None
 
 
 def _read_hwmon_temperature(directory: Path, sensor_name: str) -> float | None:
@@ -140,12 +198,11 @@ def _read_hwmon_temperature(directory: Path, sensor_name: str) -> float | None:
         if not matches:
             continue
         input_file = label_file.with_name(f"temp{match.group(1)}_input")
-        try:
-            millidegrees = int(input_file.read_text(encoding="utf-8").strip())
-        except (OSError, UnicodeError, ValueError):
-            continue
-        if 0 <= millidegrees <= 150_000:
-            return millidegrees / 1000
+        temperature = _read_millidegrees(input_file)
+        if temperature is not None:
+            return temperature
+    if sensor_name == "k10temp":
+        return _read_millidegrees(directory / "temp1_input")
     return None
 
 
@@ -185,53 +242,3 @@ def read_memory(proc_dir: Path) -> dict[str, int] | None:
     if available_kb > total_kb:
         return None
     return {"used_mb": (total_kb - available_kb) // 1024, "total_mb": total_kb // 1024}
-
-
-def _gpu_number(value: str) -> float | None:
-    """Parse one finite GPU number, mapping N/A and invalid values to None."""
-    if value in {"", "[N/A]", "N/A"}:
-        return None
-    try:
-        number = float(value)
-    except ValueError:
-        return None
-    return number if math.isfinite(number) else None
-
-
-def read_gpu(runner: CommandRunner) -> dict[str, object] | None:
-    """Read the first GPU with a bounded nvidia-smi command and safe null fields."""
-    try:
-        result = runner(
-            [
-                "nvidia-smi",
-                "--query-gpu=name,utilization.gpu,memory.used,memory.total,power.draw,power.limit,temperature.gpu",
-                "--format=csv,noheader,nounits",
-            ],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=5.0,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if result.returncode != 0:
-        return None
-    try:
-        fields = next(csv.reader(result.stdout.splitlines()), None)
-    except csv.Error:
-        return None
-    if fields is None:
-        return None
-    fields = [field.strip() for field in fields]
-    if len(fields) != 7:
-        return None
-    name = fields[0] if fields[0] not in {"", "[N/A]"} else None
-    return {
-        "name": name,
-        "percent": _gpu_number(fields[1]),
-        "memory_used_mb": _gpu_number(fields[2]),
-        "memory_total_mb": _gpu_number(fields[3]),
-        "watts": _gpu_number(fields[4]),
-        "limit_watts": _gpu_number(fields[5]),
-        "temperature_c": _gpu_number(fields[6]),
-    }

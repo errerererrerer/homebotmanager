@@ -1,14 +1,32 @@
 """Tests for the hardware and token usage endpoint."""
 
+import base64
+import sqlite3
 import time
+from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from roost.app import create_app
 from roost.config import BotConfig, Settings
+from roost.gpus import GpuReadings
+from roost.security import (
+    DEVICE_HEADER,
+    KEY_HEADER,
+    NONCE_HEADER,
+    SIGNATURE_HEADER,
+    TIME_HEADER,
+    canonical_request,
+)
+from roost.store import Phone, save_phone
+from roost.token_history import HistoryTotals, TokenHistory
 from roost.tokens import TokenUsage
 from roost.usage import UsageDependencies, collect_usage, create_router
 
@@ -26,6 +44,17 @@ _GPU = {
     "memory_used_mb": 1024.0,
     "percent": 95.0,
 }
+_GPU2 = {
+    "name": "Second GPU",
+    "temperature_c": 65.0,
+    "limit_watts": 300.0,
+    "watts": 125.5,
+    "memory_total_mb": 8192.0,
+    "memory_used_mb": 512.0,
+    "percent": 40.0,
+}
+_GPU_CARDS = [_GPU, _GPU2]
+_GPU_READINGS = GpuReadings(first_nvidia=_GPU, cards=_GPU_CARDS)
 
 
 def _dependencies(
@@ -67,9 +96,24 @@ def _rows(
     ]
 
 
+def _write_bot_sessions(database: Path, rows: list[tuple[str, float, int, int, int]]) -> None:
+    """Create one source database with the supplied session rows."""
+    database.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at REAL, input_tokens INTEGER, "
+            "output_tokens INTEGER, cache_read_tokens INTEGER)"
+        )
+        connection.executemany("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", rows)
+        connection.commit()
+
+
 def test_usage_route_returns_the_complete_response(tmp_path: Path) -> None:
-    """The endpoint combines three token windows and all three hardware readers."""
-    dependencies = _dependencies(tmp_path)
+    """The endpoint combines four token windows and all three hardware readers."""
+    history = Mock()
+    all_time = [TokenUsage("bot-planner", 19, 20, 21), None, TokenUsage("bot-reviewer", 22, 23, 24), None, None]
+    history.read.return_value = HistoryTotals(since=100, usages=all_time)
+    dependencies = replace(_dependencies(tmp_path), token_history=history)
     sensor = tmp_path / "hwmon" / "hwmon0"
     sensor.mkdir(parents=True)
     (sensor / "name").write_text("coretemp", encoding="utf-8")
@@ -83,7 +127,7 @@ def test_usage_route_returns_the_complete_response(tmp_path: Path) -> None:
         patch("roost.usage.all_tokens", side_effect=[today, week, month]) as tokens,
         patch("roost.usage.read_cpu", return_value=_CPU) as cpu,
         patch("roost.usage.read_memory", return_value=_MEMORY),
-        patch("roost.usage.read_gpu", return_value=_GPU),
+        patch("roost.usage.read_gpus", return_value=_GPU_READINGS) as read_gpus,
     ):
         with _client(dependencies) as client:
             response = client.get("/v1/usage")
@@ -94,10 +138,13 @@ def test_usage_route_returns_the_complete_response(tmp_path: Path) -> None:
             "today": _rows([(1, 2, 3), _NULL_ROW, (4, 5, 6), _NULL_ROW, _NULL_ROW]),
             "week": _rows([(7, 8, 9), _NULL_ROW, (10, 11, 12), _NULL_ROW, _NULL_ROW]),
             "month": _rows([(13, 14, 15), _NULL_ROW, (16, 17, 18), _NULL_ROW, _NULL_ROW]),
+            "all_time": _rows([(19, 20, 21), _NULL_ROW, (22, 23, 24), _NULL_ROW, _NULL_ROW]),
+            "all_time_since": 100,
         },
         "cpu": _CPU,
         "memory": _MEMORY,
         "gpu": _GPU,
+        "gpus": _GPU_CARDS,
         "plug": None,
         "cpu_temperature_c": 61.5,
         "model_speed": None,
@@ -108,9 +155,101 @@ def test_usage_route_returns_the_complete_response(tmp_path: Path) -> None:
         call(dependencies.bots_dir, 50.0, dependencies.bots),
         call(dependencies.bots_dir, 10.0, dependencies.bots),
     ]
+    history.read.assert_called_once_with(dependencies.bots_dir, dependencies.bots)
     cpu.assert_called_once_with(
         dependencies.proc_dir, dependencies.powercap_dir, dependencies.sleep, dependencies.clock
     )
+    read_gpus.assert_called_once_with(dependencies.runner, dependencies.powercap_dir.parent / "drm")
+
+
+def test_usage_route_keeps_all_time_after_source_session_deletion(tmp_path: Path) -> None:
+    """A deleted old source session remains in the persistent all-time response."""
+    bots = ("bot-coder",)
+    old_start = int(_NOW) - 365 * 24 * 60 * 60
+    dependencies = replace(_dependencies(tmp_path, bots=bots), token_history=TokenHistory(tmp_path / "state"))
+    database = dependencies.bots_dir / "bot-coder" / "state.db"
+    _write_bot_sessions(database, [("old-session", float(old_start), 10, 20, 3)])
+
+    with (
+        patch("roost.usage._safe_read", return_value=None),
+        patch("roost.usage.read_model_speed", return_value=None),
+        _client(dependencies) as client,
+    ):
+        first = client.get("/v1/usage")
+        with closing(sqlite3.connect(database)) as connection:
+            connection.execute("DELETE FROM sessions WHERE id = ?", ("old-session",))
+            connection.commit()
+        second = client.get("/v1/usage")
+
+    first_body = first.json()
+    second_body = second.json()
+    expected_all_time = _rows([(10, 20, 3)], bots=bots)
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first_body["tokens"]["all_time"] == expected_all_time
+    assert second_body["tokens"]["all_time"] == expected_all_time
+    assert first_body["tokens"]["all_time_since"] == old_start
+    assert second_body["tokens"]["all_time_since"] == old_start
+    assert first_body["tokens"]["today"] == _rows([(0, 0, 0)], bots=bots)
+    assert second_body["tokens"] == first_body["tokens"]
+
+
+def test_usage_route_marks_only_unreadable_bot_all_time_row_null(tmp_path: Path) -> None:
+    """A damaged source database nulls only its own persistent token row."""
+    bots = ("bot-coder", "bot-planner")
+    old_start = int(_NOW) - 365 * 24 * 60 * 60
+    dependencies = replace(_dependencies(tmp_path, bots=bots), token_history=TokenHistory(tmp_path / "state"))
+    broken = dependencies.bots_dir / "bot-coder" / "state.db"
+    broken.parent.mkdir(parents=True)
+    broken.write_bytes(b"broken")
+    _write_bot_sessions(
+        dependencies.bots_dir / "bot-planner" / "state.db",
+        [("old-session", float(old_start), 10, 20, 3)],
+    )
+
+    with (
+        patch("roost.usage._safe_read", return_value=None),
+        patch("roost.usage.read_model_speed", return_value=None),
+        _client(dependencies) as client,
+    ):
+        response = client.get("/v1/usage")
+
+    body = response.json()
+    assert response.status_code == 200
+    assert body["tokens"]["all_time"] == _rows([_NULL_ROW, (10, 20, 3)], bots=bots)
+    assert body["tokens"]["all_time_since"] == old_start
+    assert body["tokens"]["today"] == _rows([_NULL_ROW, (0, 0, 0)], bots=bots)
+
+
+def test_usage_route_contains_history_read_errors(tmp_path: Path) -> None:
+    """A history failure nulls only all-time rows and hides private error details."""
+    bots = ("bot-coder", "bot-planner")
+    history = Mock()
+    history.read.side_effect = OSError("private /state")
+    dependencies = replace(_dependencies(tmp_path, bots=bots), token_history=history)
+    usages = [TokenUsage("bot-coder", 1, 2, 3), TokenUsage("bot-planner", 4, 5, 6)]
+
+    with (
+        patch("roost.usage.day_start", return_value=0.0),
+        patch("roost.usage.all_tokens", return_value=usages),
+        patch("roost.usage._safe_read", return_value=None),
+        patch("roost.usage.read_model_speed", return_value=None),
+        _client(dependencies) as client,
+    ):
+        response = client.get("/v1/usage")
+
+    body = response.json()
+    expected_window = _rows([(1, 2, 3), (4, 5, 6)], bots=bots)
+    assert response.status_code == 200
+    assert body["tokens"] == {
+        "today": expected_window,
+        "week": expected_window,
+        "month": expected_window,
+        "all_time": _rows([_NULL_ROW, _NULL_ROW], bots=bots),
+        "all_time_since": None,
+    }
+    assert (body["cpu"], body["memory"], body["gpu"], body["gpus"]) == (None, None, None, None)
+    assert "private" not in response.text
 
 
 def test_usage_route_includes_model_speed(tmp_path: Path) -> None:
@@ -146,7 +285,11 @@ def test_usage_route_uses_supplied_bots_in_every_window(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     assert response.json()["tokens"] == {
-        window: _rows([_NULL_ROW] * 2, bots=bots) for window in ("today", "week", "month")
+        "today": _rows([_NULL_ROW] * 2, bots=bots),
+        "week": _rows([_NULL_ROW] * 2, bots=bots),
+        "month": _rows([_NULL_ROW] * 2, bots=bots),
+        "all_time": None,
+        "all_time_since": None,
     }
 
 
@@ -183,15 +326,26 @@ def test_collect_usage_reads_plug_with_a_fresh_clock(tmp_path: Path) -> None:
     with (
         patch("roost.usage.read_cpu", return_value=_CPU),
         patch("roost.usage.read_memory", return_value=_MEMORY),
-        patch("roost.usage.read_gpu", return_value=_GPU),
+        patch("roost.usage.read_gpus", return_value=_GPU_READINGS),
         patch("roost.usage.read_plug", return_value={"watts": 183.4}) as read_plug,
     ):
         result = collect_usage(dependencies)
 
     assert result["plug"] == {"watts": 183.4}
     assert result["cpu_temperature_c"] is None
-    assert (result["cpu"], result["memory"], result["gpu"]) == (_CPU, _MEMORY, _GPU)
-    assert result["tokens"] == {window: _rows([_NULL_ROW] * 5) for window in ("today", "week", "month")}
+    assert (result["cpu"], result["memory"], result["gpu"], result["gpus"]) == (
+        _CPU,
+        _MEMORY,
+        _GPU,
+        _GPU_CARDS,
+    )
+    assert result["tokens"] == {
+        "today": _rows([_NULL_ROW] * 5),
+        "week": _rows([_NULL_ROW] * 5),
+        "month": _rows([_NULL_ROW] * 5),
+        "all_time": None,
+        "all_time_since": None,
+    }
     read_plug.assert_called_once_with(plug_file, _NOW + 1)
     assert clock.call_count == 2
 
@@ -217,6 +371,42 @@ def test_create_app_configures_model_url(tmp_path: Path) -> None:
     assert constructor.call_args.kwargs["model_url"] == url
 
 
+def test_signed_create_app_request_creates_token_history(tmp_path: Path) -> None:
+    """A real signed usage request initializes the persistent history database."""
+    settings = Settings("127.0.0.1", 8650, tmp_path / "bots", tmp_path / "state")
+    private_key = ec.generate_private_key(ec.SECP256R1())
+    public_key = base64.b64encode(
+        private_key.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+    ).decode("ascii")
+    save_phone(settings.state_dir, Phone("phone", public_key, public_key, "Test phone"))
+    timestamp = int(time.time())
+    nonce = f"usage-{time.time_ns()}"
+    signature = private_key.sign(
+        canonical_request("GET", "/v1/usage", timestamp, nonce, b""),
+        ec.ECDSA(hashes.SHA256()),
+    )
+    headers = {
+        DEVICE_HEADER: "phone",
+        KEY_HEADER: "device",
+        TIME_HEADER: str(timestamp),
+        NONCE_HEADER: nonce,
+        SIGNATURE_HEADER: base64.b64encode(signature).decode("ascii"),
+    }
+
+    with (
+        patch("roost.usage._safe_read", return_value=None),
+        patch("roost.usage.read_model_speed", return_value=None),
+        patch("roost.usage.read_plug", return_value=None),
+        TestClient(create_app(settings)) as client,
+    ):
+        response = client.get("/v1/usage", headers=headers)
+
+    database = settings.state_dir / "token-history.db"
+    assert response.status_code == 200
+    assert database.is_file()
+    assert database.stat().st_mode & 0o777 == 0o600
+
+
 def test_create_app_uses_configured_bots_for_usage(tmp_path: Path) -> None:
     """The composed usage endpoint returns rows for the configured bot names."""
     bots = (
@@ -236,7 +426,11 @@ def test_create_app_uses_configured_bots_for_usage(tmp_path: Path) -> None:
     names = tuple(bot.name for bot in bots)
     assert response.status_code == 200
     assert response.json()["tokens"] == {
-        window: _rows([_NULL_ROW] * 2, bots=names) for window in ("today", "week", "month")
+        "today": _rows([_NULL_ROW] * 2, bots=names),
+        "week": _rows([_NULL_ROW] * 2, bots=names),
+        "month": _rows([_NULL_ROW] * 2, bots=names),
+        "all_time": _rows([_NULL_ROW] * 2, bots=names),
+        "all_time_since": None,
     }
 
 
@@ -246,7 +440,7 @@ def test_usage_route_marks_a_bot_without_database_as_null(tmp_path: Path) -> Non
         patch("roost.usage.day_start", return_value=0.0),
         patch("roost.usage.read_cpu", return_value=None),
         patch("roost.usage.read_memory", return_value=None),
-        patch("roost.usage.read_gpu", return_value=None),
+        patch("roost.usage.read_gpus", return_value=None),
     ):
         with _client(_dependencies(tmp_path)) as client:
             response = client.get("/v1/usage")
@@ -256,6 +450,8 @@ def test_usage_route_marks_a_bot_without_database_as_null(tmp_path: Path) -> Non
         "today": _rows([_NULL_ROW] * 5),
         "week": _rows([_NULL_ROW] * 5),
         "month": _rows([_NULL_ROW] * 5),
+        "all_time": None,
+        "all_time_since": None,
     }
 
 
@@ -266,17 +462,25 @@ def test_usage_route_contains_read_errors_without_paths(tmp_path: Path) -> None:
         patch("roost.usage.all_tokens", side_effect=OSError("private /bots")),
         patch("roost.usage.read_cpu", side_effect=OSError("private /proc")),
         patch("roost.usage.read_memory", side_effect=OSError("private /proc/meminfo")),
-        patch("roost.usage.read_gpu", side_effect=OSError("private /gpu")),
+        patch("roost.usage.read_gpus", side_effect=OSError("private /gpu")),
     ):
         with _client(_dependencies(tmp_path)) as client:
             response = client.get("/v1/usage")
 
     body = response.json()
-    assert (response.status_code, body["cpu"], body["memory"], body["gpu"]) == (200, None, None, None)
+    assert (response.status_code, body["cpu"], body["memory"], body["gpu"], body["gpus"]) == (
+        200,
+        None,
+        None,
+        None,
+        None,
+    )
     assert body["tokens"] == {
         "today": _rows([_NULL_ROW] * 5),
         "week": _rows([_NULL_ROW] * 5),
         "month": _rows([_NULL_ROW] * 5),
+        "all_time": None,
+        "all_time_since": None,
     }
     assert "private" not in response.text
 

@@ -1,12 +1,11 @@
-"""Tests for safe CPU, memory and GPU hardware readers."""
+"""Tests for safe CPU and memory hardware readers."""
 
-import subprocess
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
 
-from roost.hardware import read_cpu, read_cpu_temperature, read_gpu, read_memory
+from roost.hardware import read_cpu, read_cpu_temperature, read_memory
 
 
 def _write_stat(path: Path, rows: dict[str, tuple[int, int, int, int]]) -> None:
@@ -15,6 +14,11 @@ def _write_stat(path: Path, rows: dict[str, tuple[int, int, int, int]]) -> None:
         f"{name} {user} 0 {system} {idle} {iowait} 0 0 0 0 0" for name, (user, system, idle, iowait) in rows.items()
     ]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _cpuinfo_text(entries: list[dict[str, str]]) -> str:
+    """Build blank-line-separated cpuinfo entries from field dictionaries."""
+    return "\n\n".join("\n".join(f"{key} : {value}" for key, value in entry.items()) for entry in entries)
 
 
 def _dirs(tmp_path: Path) -> tuple[Path, Path, Path]:
@@ -72,7 +76,7 @@ def test_read_cpu_calculates_sorted_cores_and_power(tmp_path: Path) -> None:
 
     result = read_cpu(proc_dir, powercap_dir, sleep, clock)
 
-    assert result == {"percent": 50, "cores": [50, 25, 75], "watts": 1.0}
+    assert result == {"percent": 50, "cores": [50, 25, 75], "watts": 1.0, "name": None, "core_count": None}
     sleep.assert_called_once_with(0.5)
     assert clock.call_count == 2
 
@@ -89,7 +93,7 @@ def test_read_cpu_handles_energy_counter_wraparound(tmp_path: Path) -> None:
 
     result = read_cpu(proc_dir, powercap_dir, Mock(side_effect=advance), Mock(side_effect=[0.0, 0.5]))
 
-    assert result == {"percent": 0, "cores": [0], "watts": 0.4}
+    assert result == {"percent": 0, "cores": [0], "watts": 0.4, "name": None, "core_count": None}
 
 
 def test_read_cpu_without_stat_keeps_power_and_empty_cores(tmp_path: Path) -> None:
@@ -99,7 +103,7 @@ def test_read_cpu_without_stat_keeps_power_and_empty_cores(tmp_path: Path) -> No
 
     result = read_cpu(proc_dir, powercap_dir, Mock(), Mock(side_effect=[0.0, 0.5]))
 
-    assert result == {"percent": None, "cores": [], "watts": 0.0}
+    assert result == {"percent": None, "cores": [], "watts": 0.0, "name": None, "core_count": None}
 
 
 def test_read_cpu_without_energy_permission_keeps_percentages(tmp_path: Path) -> None:
@@ -117,7 +121,78 @@ def test_read_cpu_without_energy_permission_keeps_percentages(tmp_path: Path) ->
     with patch.object(Path, "read_text", new=deny_energy):
         result = read_cpu(proc_dir, powercap_dir, Mock(), Mock(side_effect=[0.0, 0.5]))
 
-    assert result == {"percent": 0, "cores": [0], "watts": None}
+    assert result == {"percent": 0, "cores": [0], "watts": None, "name": None, "core_count": None}
+
+
+def test_read_cpu_reads_name_and_counts_unique_physical_cores(tmp_path: Path) -> None:
+    """Twenty unique physical cores are counted across twenty-eight thread entries."""
+    proc_dir, powercap_dir, _ = _dirs(tmp_path)
+    _write_stat(proc_dir / "stat", {"cpu": (0, 0, 100, 0), "cpu0": (0, 0, 100, 0)})
+    entries = [
+        {
+            "processor": str(index),
+            "model name": "" if index == 0 else "Test CPU",
+            "physical id": str(index // 14),
+            "core id": str((index % 14) % 10),
+        }
+        for index in range(28)
+    ]
+    (proc_dir / "cpuinfo").write_text(_cpuinfo_text(entries), encoding="utf-8")
+
+    result = read_cpu(proc_dir, powercap_dir, Mock(), Mock(side_effect=[0.0, 0.5]))
+
+    assert result == {"percent": 0, "cores": [0], "watts": None, "name": "Test CPU", "core_count": 20}
+
+
+def test_read_cpu_counts_core_ids_when_physical_id_is_missing(tmp_path: Path) -> None:
+    """Core IDs are counted without physical IDs and duplicate threads are ignored."""
+    proc_dir, powercap_dir, _ = _dirs(tmp_path)
+    _write_stat(proc_dir / "stat", {"cpu": (0, 0, 100, 0), "cpu0": (0, 0, 100, 0)})
+    entries = [
+        {"processor": "0", "model name": "Test CPU", "core id": "0"},
+        {"processor": "1", "core id": "1"},
+        {"processor": "2", "core id": "1"},
+    ]
+    (proc_dir / "cpuinfo").write_text(_cpuinfo_text(entries).replace("\n\n", "\n"), encoding="utf-8")
+
+    result = read_cpu(proc_dir, powercap_dir, Mock(), Mock(side_effect=[0.0, 0.5]))
+
+    assert result == {"percent": 0, "cores": [0], "watts": None, "name": "Test CPU", "core_count": 2}
+
+
+def test_read_cpu_without_core_id_returns_null_core_count(tmp_path: Path) -> None:
+    """A missing core ID does not guess a count or hide the processor name."""
+    proc_dir, powercap_dir, _ = _dirs(tmp_path)
+    _write_stat(proc_dir / "stat", {"cpu": (0, 0, 100, 0), "cpu0": (0, 0, 100, 0)})
+    (proc_dir / "cpuinfo").write_text("processor : 0\nmodel name : Test CPU\nphysical id : 0\n", encoding="utf-8")
+
+    result = read_cpu(proc_dir, powercap_dir, Mock(), Mock(side_effect=[0.0, 0.5]))
+
+    assert result == {"percent": 0, "cores": [0], "watts": None, "name": "Test CPU", "core_count": None}
+
+
+def test_read_cpu_without_name_returns_null_name(tmp_path: Path) -> None:
+    """A missing model name leaves the core count and CPU percentages intact."""
+    proc_dir, powercap_dir, _ = _dirs(tmp_path)
+    _write_stat(proc_dir / "stat", {"cpu": (0, 0, 100, 0), "cpu0": (0, 0, 100, 0)})
+    (proc_dir / "cpuinfo").write_text("processor : 0\nphysical id : 0\ncore id : 0\n", encoding="utf-8")
+
+    result = read_cpu(proc_dir, powercap_dir, Mock(), Mock(side_effect=[0.0, 0.5]))
+
+    assert result == {"percent": 0, "cores": [0], "watts": None, "name": None, "core_count": 1}
+
+
+@pytest.mark.parametrize("content", [None, b"\xff", b"not a field"])
+def test_read_cpu_returns_null_info_for_missing_or_invalid_cpuinfo(tmp_path: Path, content: bytes | None) -> None:
+    """Missing, undecodable and malformed cpuinfo files null only the two new fields."""
+    proc_dir, powercap_dir, _ = _dirs(tmp_path)
+    _write_stat(proc_dir / "stat", {"cpu": (0, 0, 100, 0), "cpu0": (0, 0, 100, 0)})
+    if content is not None:
+        (proc_dir / "cpuinfo").write_bytes(content)
+
+    result = read_cpu(proc_dir, powercap_dir, Mock(), Mock(side_effect=[0.0, 0.5]))
+
+    assert result == {"percent": 0, "cores": [0], "watts": None, "name": None, "core_count": None}
 
 
 def test_read_memory_calculates_used_and_total_mb(tmp_path: Path) -> None:
@@ -143,68 +218,6 @@ def test_read_memory_returns_none_for_missing_or_invalid_data(tmp_path: Path, co
     assert read_memory(proc_dir) is None
 
 
-_GPU_COMMAND = [
-    "nvidia-smi",
-    "--query-gpu=name,utilization.gpu,memory.used,memory.total,power.draw,power.limit,temperature.gpu",
-    "--format=csv,noheader,nounits",
-]
-
-
-def _gpu_result(stdout: str, returncode: int = 0) -> subprocess.CompletedProcess[str]:
-    """Build one completed nvidia-smi result."""
-    return subprocess.CompletedProcess(args=_GPU_COMMAND, returncode=returncode, stdout=stdout)
-
-
-def test_read_gpu_parses_first_row_and_null_numbers() -> None:
-    """The first CSV row supplies exact values and non-numeric fields become null."""
-    runner = Mock(
-        return_value=_gpu_result('"NVIDIA, Test", 95, 1024, 24564, 250.5, 450, 72\nOther GPU, 1, 2, 3, 4, 5, 6\n')
-    )
-
-    assert read_gpu(runner) == {
-        "name": "NVIDIA, Test",
-        "percent": 95.0,
-        "memory_used_mb": 1024.0,
-        "memory_total_mb": 24564.0,
-        "watts": 250.5,
-        "limit_watts": 450.0,
-        "temperature_c": 72.0,
-    }
-    assert runner.call_args.args == (_GPU_COMMAND,)
-    devnull = subprocess.DEVNULL
-    assert runner.call_args.kwargs == {"stdin": devnull, "capture_output": True, "text": True, "timeout": 5.0}
-
-    runner = Mock(return_value=_gpu_result("Test GPU, [N/A], invalid, [N/A], [N/A], [N/A], [N/A]\n"))
-    assert read_gpu(runner) == {
-        "name": "Test GPU",
-        "percent": None,
-        "memory_used_mb": None,
-        "memory_total_mb": None,
-        "watts": None,
-        "limit_watts": None,
-        "temperature_c": None,
-    }
-
-
-@pytest.mark.parametrize("failure", [FileNotFoundError(), subprocess.TimeoutExpired(cmd=["nvidia-smi"], timeout=5.0)])
-def test_read_gpu_returns_none_for_command_failures(failure: Exception) -> None:
-    """Missing programs and timeouts produce no GPU result."""
-    assert read_gpu(Mock(side_effect=failure)) is None
-
-
-@pytest.mark.parametrize(
-    "result",
-    [
-        _gpu_result("Test GPU, 1, 2, 3, 4, 5, 6\n", returncode=1),
-        _gpu_result(""),
-        _gpu_result("Test GPU, 1\n"),
-    ],
-)
-def test_read_gpu_rejects_failed_or_malformed_results(result: subprocess.CompletedProcess[str]) -> None:
-    """Nonzero exits and incomplete CSV output produce no GPU result."""
-    assert read_gpu(Mock(return_value=result)) is None
-
-
 def test_read_cpu_temperature_selects_package_label(tmp_path: Path) -> None:
     """The package label selects its own input instead of the first core label."""
     hwmon_dir = tmp_path / "hwmon"
@@ -225,6 +238,34 @@ def test_read_cpu_temperature_reads_k10temp_tctl(tmp_path: Path) -> None:
     _write_hwmon(hwmon_dir, "hwmon0", "k10temp", {1: "Tctl"}, {1: "45500"})
 
     assert read_cpu_temperature(hwmon_dir) == 45.5
+
+
+def test_read_cpu_temperature_reads_k10temp_without_labels(tmp_path: Path) -> None:
+    """An unlabeled k10temp temp1 input is a safe temperature fallback."""
+    hwmon_dir = tmp_path / "hwmon"
+    sensor = hwmon_dir / "hwmon0"
+    sensor.mkdir(parents=True)
+    (sensor / "name").write_text("k10temp", encoding="utf-8")
+    (sensor / "temp1_input").write_text("45500", encoding="utf-8")
+
+    assert read_cpu_temperature(hwmon_dir) == 45.5
+
+
+def test_read_cpu_temperature_prefers_k10temp_tctl_over_fallback(tmp_path: Path) -> None:
+    """A labeled Tctl input wins over an unlabeled temp1 input."""
+    hwmon_dir = tmp_path / "hwmon"
+    sensor = _write_hwmon(hwmon_dir, "hwmon0", "k10temp", {2: "Tctl"}, {2: "45500"})
+    (sensor / "temp1_input").write_text("10000", encoding="utf-8")
+
+    assert read_cpu_temperature(hwmon_dir) == 45.5
+
+
+def test_read_cpu_temperature_k10temp_without_input_returns_none(tmp_path: Path) -> None:
+    """A k10temp directory without any temperature input has no reading."""
+    hwmon_dir = tmp_path / "hwmon"
+    _write_hwmon(hwmon_dir, "hwmon0", "k10temp", {}, {})
+
+    assert read_cpu_temperature(hwmon_dir) is None
 
 
 def test_read_cpu_temperature_prefers_coretemp_over_k10temp(tmp_path: Path) -> None:

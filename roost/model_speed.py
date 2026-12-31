@@ -34,6 +34,25 @@ class _Slot:
     prompt_ms: float | None
 
 
+class _NotFound(Exception):
+    """Internal signal for an HTTP 404 response."""
+
+
+def _model_result(
+    state: str | None,
+    output_per_s: float | None,
+    input_per_s: float | None,
+    program: str | None,
+) -> dict[str, object]:
+    """Build the public model-speed result with its optional program."""
+    return {
+        "state": state,
+        "output_per_s": output_per_s,
+        "input_per_s": input_per_s,
+        "program": program,
+    }
+
+
 def _written_tokens(item: dict[str, object]) -> float | None:
     """Read generated tokens or the llama-server next_token equivalent."""
     generated = _number(item.get("generated"))
@@ -62,31 +81,86 @@ def _parse_slot(item: dict[str, object]) -> _Slot:
     )
 
 
-def _read_slots(url: str, opener: Callable[..., object] | None) -> list[_Slot] | None:
-    """Fetch and validate one bounded GET /slots response."""
+def _read_json(
+    url: str,
+    path: str,
+    opener: Callable[..., object] | None,
+    *,
+    raise_not_found: bool = False,
+) -> object | None:
+    """Fetch and decode one bounded JSON response."""
     try:
-        request = urllib.request.Request(f"{url}/slots", method="GET")
+        request = urllib.request.Request(f"{url}{path}", method="GET")
         open_request = _get_opener(opener)
         response = cast(Any, open_request(request, timeout=1.0))
     except urllib.error.HTTPError as exc:
         _close_http_error(exc)
+        if exc.code == 404 and raise_not_found:
+            raise _NotFound from None
         return None
     except (OSError, http.client.HTTPException, ValueError, TypeError, AttributeError):
         return None
 
     try:
+        status = getattr(response, "status", None)
+        if status is None:
+            getcode = getattr(response, "getcode", None)
+            status = getcode() if getcode is not None else 200
+        if raise_not_found and status == 404:
+            raise _NotFound
         _check_response_status(response)
         body = _read_body(response)
-        data = json.loads(body.decode("utf-8"))
+        return json.loads(body.decode("utf-8"))
     except (BotError, OSError, http.client.HTTPException, ValueError, TypeError, AttributeError, RecursionError):
         return None
     finally:
         with suppress(OSError, http.client.HTTPException):
             _close_response(response)
 
+
+def _read_slots(
+    url: str,
+    opener: Callable[..., object] | None,
+    *,
+    raise_not_found: bool = False,
+) -> list[_Slot] | None:
+    """Fetch and validate one bounded GET /slots response."""
+    data = _read_json(url, "/slots", opener, raise_not_found=raise_not_found)
+    if data is None:
+        return None
     if not isinstance(data, list) or not data or any(not isinstance(item, dict) for item in data):
         return None
     return [_parse_slot(item) for item in cast(list[dict[str, object]], data)]
+
+
+def _slots_program(url: str, opener: Callable[..., object] | None) -> str | None:
+    """Identify Basalt or llama-server from one models response."""
+    data = _read_json(url, "/v1/models", opener)
+    if not isinstance(data, dict):
+        return None
+    items = data.get("data")
+    if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+        return None
+    models = cast(list[dict[str, object]], items)
+    if any(item.get("owned_by") == "basalt" for item in models):
+        return "Basalt"
+    return "llama-server"
+
+
+def _ollama_speed(url: str, opener: Callable[..., object] | None) -> dict[str, object]:
+    """Read Ollama version and loaded-model state without inventing rates."""
+    version_data = _read_json(url, "/api/version", opener)
+    version = version_data.get("version") if isinstance(version_data, dict) else None
+    if not isinstance(version, str) or not version:
+        return _model_result(None, None, None, None)
+
+    ps_data = _read_json(url, "/api/ps", opener)
+    models = ps_data.get("models") if isinstance(ps_data, dict) else None
+    if not isinstance(models, list):
+        return _model_result(None, None, None, "Ollama")
+    if not models:
+        return _model_result("idle", 0.0, None, "Ollama")
+    return _model_result("loaded", None, None, "Ollama")
 
 
 def _is_writing(slot: _Slot) -> bool:
@@ -165,7 +239,7 @@ def _output_rate(
 
 def _unavailable() -> dict[str, object]:
     """Return the safe public shape for an unavailable model server."""
-    return {"state": None, "output_per_s": None, "input_per_s": None}
+    return _model_result(None, None, None, None)
 
 
 def read_model_speed(
@@ -177,15 +251,20 @@ def read_model_speed(
     """Read current model state and token rates without retaining results."""
     if not url:
         return None
-    slots = _read_slots(url, opener)
+    try:
+        slots = _read_slots(url, opener, raise_not_found=True)
+    except _NotFound:
+        return _ollama_speed(url, opener)
     if slots is None:
         return _unavailable()
+
     state = _state(slots)
     writing_slots = [slot for slot in slots if _is_writing(slot)]
-    if not writing_slots:
-        return {"state": state, "output_per_s": 0.0, "input_per_s": None}
-    return {
-        "state": state,
-        "output_per_s": _output_rate(url, sleep, clock, opener, writing_slots),
-        "input_per_s": _input_rate(writing_slots),
-    }
+    if writing_slots:
+        output_rate = _output_rate(url, sleep, clock, opener, writing_slots)
+        input_rate = _input_rate(writing_slots)
+    else:
+        output_rate = 0.0
+        input_rate = None
+    program = _slots_program(url, opener)
+    return _model_result(state, output_rate, input_rate, program)

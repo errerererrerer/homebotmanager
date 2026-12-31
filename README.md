@@ -181,7 +181,7 @@ Use Unpair phone in Status or run `.venv/bin/python -m roost revoke <id> --confi
 | --- | --- | --- |
 | `POST` | `/v1/pair` | Pair a phone with a one-time code and public keys. |
 | `GET` | `/v1/status` | Read the model, services, bots, queue, and dispatcher state. |
-| `GET` | `/v1/usage` | Read token totals for today, the last 7 days and the last 30 days, plus CPU, memory, GPU, CPU temperature and optional whole-computer power usage. |
+| `GET` | `/v1/usage` | Read token totals for today, the last 7 days, the last 30 days and since the beginning, plus CPU, memory, NVIDIA and AMD GPU cards, CPU temperature and optional whole-computer power usage. |
 | `POST` | `/v1/mode` | Start an asynchronous switch to a configured model ID. |
 | `GET` | `/v1/mode/{job_id}` | Read model-switch progress and result. |
 | `POST` | `/v1/chat/{bot}` | Start an asynchronous conversation with a bot. The optional `message_id` (32 lowercase hexadecimal characters) prevents duplicate sending. |
@@ -196,9 +196,13 @@ Files are at most 20 MiB, are sent in chunks, and unused files disappear after 2
 `POST /v1/chat/{bot}` accepts `files`, a list of up to 5 objects with `id`, `name` and `size`. The server moves each file to `<bots_dir>/<bot>/cache/roost/` and appends its path to the message. The file disappears after 30 days. The server and bots must run as the same user ID so the bot can read it. `/v1/status` returns `photos`.
 `/v1/notices` accepts `seen` (`null` or an object with bounded `chats` and `orders` maps) and `wait` (0-110 seconds, default 0). It returns the next `seen` cursor and notices of five kinds: `reply`, `reply_failed`, `order_waiting`, `order_finished`, and `order_lost`.
 
+The all-time token totals (`tokens.all_time`, with `tokens.all_time_since`) come from `<state_dir>/token-history.db` and do not decrease after conversations are deleted.
+
+The `gpus` list contains every NVIDIA card read with `nvidia-smi` and every AMD card read from `amdgpu` driver files. AMD card support has only been tested with synthetic files, not on a real card.
+
 `/v1/usage` also returns `plug` for the whole-computer power measurement. When another program on the PC writes the latest reading from a plug to `<state_dir>/plug.json`, the response includes that power. The UTF-8 JSON file has the form `{"watts": 183.4, "time": 1798286400}`, where `time` is epoch seconds. A reading older than 60 seconds or more than 60 seconds in the future returns `{"watts": null}`; a missing or invalid file returns `plug: null`.
 
-`/v1/usage` also returns `model_speed` with `state`, `output_per_s` and `input_per_s`. When `model_url` is empty, the entire `model_speed` field is `null`. If the model server does not answer, `state` is `null`. The state is `idle`, `reading` or `writing`, describing whether the model is idle, reading a prompt or writing tokens. It works with model servers that provide `GET /slots`, such as `llama-server`.
+`/v1/usage` also returns `model_speed` with `state`, `output_per_s`, `input_per_s` and `program`. When `model_url` is empty, the entire `model_speed` field is `null`. If the model server does not answer, `state` is `null`. The state is `idle`, `reading`, `writing` or `loaded`, describing whether the model is idle, reading a prompt, writing tokens or loaded in Ollama. It works with model servers that provide `GET /slots`, such as `llama-server`, and with Ollama. The `program` field identifies Basalt, `llama-server` or Ollama when recognized. Ollama does not report current token speeds; when a model is loaded, both speed fields are `null`.
 
 ## Security details
 

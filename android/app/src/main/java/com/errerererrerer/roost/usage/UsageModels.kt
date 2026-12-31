@@ -4,6 +4,10 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -21,14 +25,39 @@ data class BotTokens(
 data class TokenTable(
     val today: List<BotTokens>,
     val week: List<BotTokens>,
-    val month: List<BotTokens>? = null
-)
+    val month: List<BotTokens>? = null,
+    @SerialName("all_time") val allTime: List<BotTokens>? = null,
+    @SerialName("all_time_since") val allTimeSince: Long? = null
+) {
+    fun periods(): List<UsagePeriod> = buildList {
+        add(UsagePeriod.TODAY)
+        add(UsagePeriod.WEEK)
+        if (month != null) add(UsagePeriod.MONTH)
+        if (allTime != null) add(UsagePeriod.ALL_TIME)
+    }
+
+    fun rows(period: UsagePeriod): List<BotTokens> = when (period) {
+        UsagePeriod.TODAY -> today
+        UsagePeriod.WEEK -> week
+        UsagePeriod.MONTH -> month.orEmpty()
+        UsagePeriod.ALL_TIME -> allTime.orEmpty()
+    }
+}
+
+enum class UsagePeriod {
+    TODAY,
+    WEEK,
+    MONTH,
+    ALL_TIME
+}
 
 @Serializable
 data class CpuUsage(
     val percent: Double?,
     val watts: Double?,
-    val cores: List<Double> = emptyList()
+    val cores: List<Double> = emptyList(),
+    val name: String? = null,
+    @SerialName("core_count") val coreCount: Int? = null
 )
 
 @Serializable
@@ -46,7 +75,11 @@ data class GpuUsage(
     val watts: Double?,
     @SerialName("limit_watts") val limitWatts: Double?,
     @SerialName("temperature_c") val temperatureC: Double?
-)
+) {
+    fun hasData(): Boolean =
+        percent != null || memoryUsedMb != null || memoryTotalMb != null ||
+            watts != null || limitWatts != null || temperatureC != null
+}
 
 @Serializable
 data class PlugUsage(
@@ -57,7 +90,8 @@ data class PlugUsage(
 data class ModelSpeed(
     val state: String? = null,
     @SerialName("output_per_s") val outputPerSecond: Double? = null,
-    @SerialName("input_per_s") val inputPerSecond: Double? = null
+    @SerialName("input_per_s") val inputPerSecond: Double? = null,
+    val program: String? = null
 )
 
 @Serializable
@@ -68,13 +102,21 @@ data class Usage(
     val gpu: GpuUsage?,
     val plug: PlugUsage? = null,
     @SerialName("cpu_temperature_c") val cpuTemperatureC: Double? = null,
-    @SerialName("model_speed") val modelSpeed: ModelSpeed? = null
-)
+    @SerialName("model_speed") val modelSpeed: ModelSpeed? = null,
+    val gpus: List<GpuUsage>? = null
+) {
+    fun gpuCards(): List<GpuUsage>? = when {
+        gpus != null -> gpus
+        gpu != null -> listOf(gpu)
+        else -> null
+    }
+}
 
 enum class SpeedPhase {
     IDLE,
     READING,
     WRITING,
+    NOT_REPORTED,
     UNKNOWN
 }
 
@@ -82,6 +124,7 @@ fun ModelSpeed.phase(): SpeedPhase = when (state) {
     "idle" -> SpeedPhase.IDLE
     "reading" -> SpeedPhase.READING
     "writing" -> if (outputPerSecond == null) SpeedPhase.UNKNOWN else SpeedPhase.WRITING
+    "loaded" -> SpeedPhase.NOT_REPORTED
     else -> SpeedPhase.UNKNOWN
 }
 
@@ -99,10 +142,19 @@ fun formatNumber(value: Double, locale: Locale): String =
 fun formatGb(valueMb: Double, locale: Locale): String =
     formatNumber(valueMb / 1024.0, locale)
 
+fun formatDate(epochSeconds: Long, locale: Locale, zone: ZoneId): String =
+    DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+        .withLocale(locale)
+        .withZone(zone)
+        .format(Instant.ofEpochSecond(epochSeconds))
+
 fun compactCount(value: Long, locale: Locale): String {
     if (value < 1_000) return value.toString()
-    val divisor = if (value >= 999_950) 1_000_000L else 1_000L
-    val suffix = if (divisor == 1_000_000L) "M" else "k"
+    val (divisor, suffix) = when {
+        value >= 999_950_000L -> 1_000_000_000L to "G"
+        value >= 999_950L -> 1_000_000L to "M"
+        else -> 1_000L to "k"
+    }
     val scaled = BigDecimal.valueOf(value).divide(
         BigDecimal.valueOf(divisor),
         1,

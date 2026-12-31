@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.14.0] - 2026-12-31
+
+All-time tokens and hardware detection.
+
+### Added
+
+- Token totals since the beginning, which survive deleted conversations and restarts
+- The processor name with its number of cores and threads
+- Every NVIDIA and AMD card with its load, memory, temperature and power. AMD cards need no extra software and have not been tested on real hardware yet
+- The name of the model server: Basalt, llama-server or Ollama. Ollama does not report its current speed, and the app says so
+
+### Changed
+
+- Token counts from one billion up have their own unit
+- A PC without a graphics card no longer shows empty graphics rows
+
 ## [0.13.0] - 2026-12-31
 
 A clearer Status tab.

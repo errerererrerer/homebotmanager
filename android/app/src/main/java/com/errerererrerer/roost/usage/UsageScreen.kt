@@ -28,13 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.errerererrerer.roost.R
 import com.errerererrerer.roost.status.StatusError
+import java.time.ZoneId
 import java.util.Locale
-
-private enum class UsagePeriod {
-    TODAY,
-    WEEK,
-    MONTH
-}
 
 @Composable
 fun UsageScreen(
@@ -62,8 +57,9 @@ fun UsageScreen(
         val usage = state.usage
         if (usage != null) {
             CpuSection(usage.cpu, usage.cpuTemperatureC, locale)
-            HardwareSection(usage.memory, usage.gpu, locale)
-            PowerSection(usage.cpu?.watts, usage.gpu, usage.plug, locale)
+            RamSection(usage.memory, locale)
+            GpuCards(usage.gpuCards(), locale)
+            PowerSection(usage.cpu?.watts, usage.plug, locale)
             TokensSection(
                 tokens = usage.tokens,
                 modelSpeed = usage.modelSpeed,
@@ -102,6 +98,10 @@ private fun CpuSection(cpu: CpuUsage?, temperatureC: Double?, locale: Locale) {
             text = stringResource(R.string.usage_cpu),
             style = MaterialTheme.typography.titleMedium
         )
+        val name = cpu?.name
+        if (name != null) {
+            Text(text = name, style = MaterialTheme.typography.titleSmall)
+        }
         val percent = cpu?.percent
         if (percent != null) {
             Text(text = stringResource(R.string.usage_cpu_total, formatNumber(percent, locale)))
@@ -112,10 +112,17 @@ private fun CpuSection(cpu: CpuUsage?, temperatureC: Double?, locale: Locale) {
         val temperature = temperatureC
         if (temperature != null) {
             Text(text = stringResource(R.string.usage_cpu_temperature, formatNumber(temperature, locale)))
-        } else {
-            Text(text = noDataText(R.string.usage_cpu_temperature_label))
         }
         val cores = cpu?.cores.orEmpty()
+        val coreCount = cpu?.coreCount
+        if (cores.isNotEmpty()) {
+            val summary = if (coreCount != null) {
+                stringResource(R.string.usage_cpu_cores, coreCount, cores.size)
+            } else {
+                stringResource(R.string.usage_cpu_threads, cores.size)
+            }
+            Text(text = summary, style = MaterialTheme.typography.bodySmall)
+        }
         val half = (cores.size + 1) / 2
         for (row in 0 until half) {
             Row(
@@ -156,7 +163,7 @@ private fun CoreUsage(index: Int, percent: Double, locale: Locale, modifier: Mod
 }
 
 @Composable
-private fun UsageProgress(percent: Double?, modifier: Modifier = Modifier) {
+internal fun UsageProgress(percent: Double?, modifier: Modifier = Modifier) {
     if (percent != null) {
         LinearProgressIndicator(
             progress = { (percent / 100.0).coerceIn(0.0, 1.0).toFloat() },
@@ -166,10 +173,10 @@ private fun UsageProgress(percent: Double?, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun HardwareSection(memory: MemoryUsage?, gpu: GpuUsage?, locale: Locale) {
+private fun RamSection(memory: MemoryUsage?, locale: Locale) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-            text = stringResource(R.string.usage_hardware),
+            text = stringResource(R.string.usage_ram_label),
             style = MaterialTheme.typography.titleMedium
         )
         if (memory != null) {
@@ -194,41 +201,11 @@ private fun HardwareSection(memory: MemoryUsage?, gpu: GpuUsage?, locale: Locale
         } else {
             Text(text = noDataText(R.string.usage_ram_label))
         }
-        if (gpu != null) {
-            Text(
-                text = gpu.name ?: noDataText(R.string.usage_gpu_label),
-                style = MaterialTheme.typography.titleSmall
-            )
-            val percent = gpu.percent
-            if (percent != null) {
-                Text(text = stringResource(R.string.usage_gpu_percent, formatNumber(percent, locale)))
-                UsageProgress(percent)
-            } else {
-                Text(text = noDataText(R.string.usage_gpu_usage_label))
-            }
-            val used = gpu.memoryUsedMb
-            val total = gpu.memoryTotalMb
-            if (used != null && total != null) {
-                Text(
-                    text = stringResource(R.string.usage_gpu_memory, formatGb(used, locale), formatGb(total, locale))
-                )
-            } else {
-                Text(text = noDataText(R.string.usage_gpu_memory_label))
-            }
-            val temperature = gpu.temperatureC
-            if (temperature != null) {
-                Text(text = stringResource(R.string.usage_gpu_temperature, formatNumber(temperature, locale)))
-            } else {
-                Text(text = noDataText(R.string.usage_gpu_temperature_label))
-            }
-        } else {
-            Text(text = noDataText(R.string.usage_gpu_label))
-        }
     }
 }
 
 @Composable
-private fun PowerSection(cpuWatts: Double?, gpu: GpuUsage?, plug: PlugUsage?, locale: Locale) {
+private fun PowerSection(cpuWatts: Double?, plug: PlugUsage?, locale: Locale) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             text = stringResource(R.string.usage_power),
@@ -246,19 +223,6 @@ private fun PowerSection(cpuWatts: Double?, gpu: GpuUsage?, plug: PlugUsage?, lo
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary
             )
-        }
-        val gpuWatts = gpu?.watts
-        val gpuLimit = gpu?.limitWatts
-        if (gpuWatts != null && gpuLimit != null) {
-            Text(
-                text = stringResource(
-                    R.string.usage_gpu_power,
-                    formatNumber(gpuWatts, locale),
-                    formatNumber(gpuLimit, locale)
-                )
-            )
-        } else {
-            Text(text = noDataText(R.string.usage_gpu_power_label))
         }
         if (cpuWatts != null) {
             Text(text = stringResource(R.string.usage_cpu_power, formatNumber(cpuWatts, locale)))
@@ -290,6 +254,7 @@ private fun TokensSection(
         )
         if (modelSpeed != null) {
             val phase = modelSpeed.phase()
+            val programName = modelSpeed.program ?: stringResource(R.string.usage_model_server)
             val speedText = when (phase) {
                 SpeedPhase.WRITING -> {
                     val output = modelSpeed.outputPerSecond
@@ -301,6 +266,10 @@ private fun TokensSection(
                 }
                 SpeedPhase.READING -> stringResource(R.string.usage_speed_reading)
                 SpeedPhase.IDLE -> stringResource(R.string.usage_speed_idle)
+                SpeedPhase.NOT_REPORTED -> stringResource(
+                    R.string.usage_speed_not_reported,
+                    programName
+                )
                 SpeedPhase.UNKNOWN -> noDataText(R.string.usage_speed_label)
             }
             Text(
@@ -308,6 +277,13 @@ private fun TokensSection(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary
             )
+            val program = modelSpeed.program
+            if (program != null) {
+                Text(
+                    text = stringResource(R.string.usage_model_program, program),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
             val input = modelSpeed.inputPerSecond
             if (phase == SpeedPhase.WRITING && input != null) {
                 Text(
@@ -316,42 +292,38 @@ private fun TokensSection(
                 )
             }
         }
-        val hasMonth = tokens.month != null
-        val effectivePeriod = if (period == UsagePeriod.MONTH && !hasMonth) {
-            UsagePeriod.WEEK
-        } else {
-            period
-        }
+        val periods = tokens.periods()
+        val effectivePeriod = if (period in periods) period else periods.last()
         PrimaryScrollableTabRow(
-            selectedTabIndex = when (effectivePeriod) {
-                UsagePeriod.TODAY -> 0
-                UsagePeriod.WEEK -> 1
-                UsagePeriod.MONTH -> 2
-            }
+            selectedTabIndex = periods.indexOf(effectivePeriod)
         ) {
-            Tab(
-                selected = effectivePeriod == UsagePeriod.TODAY,
-                onClick = { onPeriodChange(UsagePeriod.TODAY) },
-                text = { Text(text = stringResource(R.string.usage_today)) }
-            )
-            Tab(
-                selected = effectivePeriod == UsagePeriod.WEEK,
-                onClick = { onPeriodChange(UsagePeriod.WEEK) },
-                text = { Text(text = stringResource(R.string.usage_week)) }
-            )
-            if (hasMonth) {
+            for (availablePeriod in periods) {
+                val label = when (availablePeriod) {
+                    UsagePeriod.TODAY -> R.string.usage_today
+                    UsagePeriod.WEEK -> R.string.usage_week
+                    UsagePeriod.MONTH -> R.string.usage_month
+                    UsagePeriod.ALL_TIME -> R.string.usage_all_time
+                }
                 Tab(
-                    selected = effectivePeriod == UsagePeriod.MONTH,
-                    onClick = { onPeriodChange(UsagePeriod.MONTH) },
-                    text = { Text(text = stringResource(R.string.usage_month)) }
+                    selected = effectivePeriod == availablePeriod,
+                    onClick = { onPeriodChange(availablePeriod) },
+                    text = { Text(text = stringResource(label)) }
                 )
             }
         }
-        val bots = when (effectivePeriod) {
-            UsagePeriod.TODAY -> tokens.today
-            UsagePeriod.WEEK -> tokens.week
-            UsagePeriod.MONTH -> tokens.month.orEmpty()
+        if (effectivePeriod == UsagePeriod.ALL_TIME) {
+            val allTimeSince = tokens.allTimeSince
+            if (allTimeSince != null) {
+                Text(
+                    text = stringResource(
+                        R.string.usage_all_time_since,
+                        formatDate(allTimeSince, locale, ZoneId.systemDefault())
+                    ),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
         }
+        val bots = tokens.rows(effectivePeriod)
         if (bots.any { it.output != null }) {
             Text(
                 text = stringResource(
@@ -403,15 +375,17 @@ private fun TokensSection(
                 }
             }
         }
-        Text(
-            text = stringResource(R.string.usage_tokens_warning),
-            style = MaterialTheme.typography.bodySmall
-        )
+        if (effectivePeriod != UsagePeriod.ALL_TIME) {
+            Text(
+                text = stringResource(R.string.usage_tokens_warning),
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
     }
 }
 
 @Composable
-private fun noDataText(label: Int): String =
+internal fun noDataText(label: Int): String =
     stringResource(R.string.usage_no_data_named, stringResource(label))
 
 @Composable

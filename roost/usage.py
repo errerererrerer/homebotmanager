@@ -11,10 +11,12 @@ from pathlib import Path
 from fastapi import APIRouter
 
 from .config import DEFAULT_BOTS
-from .hardware import read_cpu, read_cpu_temperature, read_gpu, read_memory
+from .hardware import read_cpu, read_cpu_temperature, read_memory
+from .gpus import GpuReadings, read_gpus
 from .model_speed import read_model_speed
 from .plug import read_plug
 from .status import CommandRunner
+from .token_history import TokenHistory
 from .tokens import TokenUsage, all_tokens, day_start
 
 
@@ -37,6 +39,7 @@ class UsageDependencies(_UsageDependenciesBase):
 
     bots: tuple[str, ...] = tuple(bot.name for bot in DEFAULT_BOTS)
     model_url: str = ""
+    token_history: TokenHistory | None = None
 
 
 def _token_row(bot: str, usage: TokenUsage | None) -> dict[str, object]:
@@ -56,6 +59,22 @@ def _token_table(bots_dir: Path, since: float, bots: tuple[str, ...]) -> list[di
     return [_token_row(bot, usage) for bot, usage in zip(bots, usages, strict=True)]
 
 
+def _all_time_table(
+    token_history: TokenHistory | None,
+    bots_dir: Path,
+    bots: tuple[str, ...],
+) -> tuple[list[dict[str, object]] | None, int | None]:
+    """Read cumulative totals or return safe null rows when history fails."""
+    if token_history is None:
+        return None, None
+    try:
+        history = token_history.read(bots_dir, bots)
+        rows = [_token_row(bot, usage) for bot, usage in zip(bots, history.usages, strict=True)]
+    except (OSError, ValueError, sqlite3.Error):
+        return [_token_row(bot, None) for bot in bots], None
+    return rows, history.since
+
+
 def _safe_read(reader: Callable[[], object]) -> object:
     """Isolate expected read failures without returning their details."""
     try:
@@ -65,13 +84,23 @@ def _safe_read(reader: Callable[[], object]) -> object:
 
 
 def collect_usage(dependencies: UsageDependencies) -> dict[str, object]:
-    """Collect today, week and month token totals plus current hardware usage."""
+    """Collect all token windows and current hardware usage."""
     now = dependencies.clock()
+    all_time, all_time_since = _all_time_table(dependencies.token_history, dependencies.bots_dir, dependencies.bots)
+    gpu_readings = _safe_read(partial(read_gpus, dependencies.runner, dependencies.powercap_dir.parent / "drm"))
+    if isinstance(gpu_readings, GpuReadings):
+        first_nvidia = gpu_readings.first_nvidia
+        gpus = gpu_readings.cards
+    else:
+        first_nvidia = None
+        gpus = None
     return {
         "tokens": {
             "today": _token_table(dependencies.bots_dir, day_start(now), dependencies.bots),
             "week": _token_table(dependencies.bots_dir, day_start(now, days_back=6), dependencies.bots),
             "month": _token_table(dependencies.bots_dir, day_start(now, days_back=29), dependencies.bots),
+            "all_time": all_time,
+            "all_time_since": all_time_since,
         },
         "cpu": _safe_read(
             partial(
@@ -83,7 +112,8 @@ def collect_usage(dependencies: UsageDependencies) -> dict[str, object]:
             )
         ),
         "memory": _safe_read(partial(read_memory, dependencies.proc_dir)),
-        "gpu": _safe_read(partial(read_gpu, dependencies.runner)),
+        "gpu": first_nvidia,
+        "gpus": gpus,
         "plug": (
             read_plug(dependencies.plug_file, dependencies.clock()) if dependencies.plug_file is not None else None
         ),

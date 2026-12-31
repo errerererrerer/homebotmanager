@@ -20,14 +20,19 @@ class TokenUsage:
     cached_tokens: int
 
 
-def bot_tokens(bots_dir: Path, bot: str, since: float) -> TokenUsage | None:
-    """Sum token counts for sessions started at or after the given timestamp."""
+def _open_bot_database(bots_dir: Path, bot: str) -> sqlite3.Connection:
+    """Validate a bot name and open its state database read-only."""
     if not bot or bot in {".", ".."} or any(separator in bot for separator in ("/", "\\", "\0")):
         raise ValueError("Invalid bot name")
     database = bots_dir / bot / "state.db"
     uri = f"{database.resolve().as_uri()}?mode=ro"
+    return sqlite3.connect(uri, uri=True, timeout=2.0)
+
+
+def bot_tokens(bots_dir: Path, bot: str, since: float) -> TokenUsage | None:
+    """Sum token counts for sessions started at or after the given timestamp."""
     try:
-        with closing(sqlite3.connect(uri, uri=True, timeout=2.0)) as connection:
+        with closing(_open_bot_database(bots_dir, bot)) as connection:
             row = connection.execute(
                 """
                 SELECT

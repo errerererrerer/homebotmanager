@@ -36,6 +36,7 @@ from .security import AuthenticationError, verify_request
 from .status import create_router as create_status_router
 from .store import Phone
 from .telegram import TelegramSender
+from .token_history import TokenHistory
 from .usage import UsageDependencies, create_router as create_usage_router
 
 LOGGER = logging.getLogger(__name__)
@@ -136,6 +137,7 @@ def create_app(settings: Settings) -> FastAPI:
         plug_file=settings.state_dir / "plug.json",
         bots=bot_names,
         model_url=settings.model_url,
+        token_history=TokenHistory(settings.state_dir),
     )
     app.include_router(create_usage_router(usage))
     jobs = JobManager()
