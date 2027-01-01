@@ -10,6 +10,8 @@
     <color name="roost_on_primary">#2B1409</color>
     <color name="roost_tertiary">#8CC7A3</color>
     <color name="roost_error">#F2A29B</color>
+    <color name="roost_diff_added">#24392D</color>
+    <color name="roost_diff_removed">#45292A</color>
 
     <style name="Theme.Roost" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/roost_background</item>

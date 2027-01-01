@@ -27,6 +27,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.errerererrerer.roost.AppContainer
 import com.errerererrerer.roost.R
+import com.errerererrerer.roost.commits.CommitListScreen
+import com.errerererrerer.roost.commits.CommitScreen
+import com.errerererrerer.roost.commits.commitRef
 import com.errerererrerer.roost.approvals.ApprovalsScreen
 import com.errerererrerer.roost.chat.ChatScreen
 import com.errerererrerer.roost.chat.ChatSummary
@@ -81,12 +84,15 @@ fun HomeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val showSettings = rememberSaveable { mutableStateOf(false) }
     val showHistory = rememberSaveable { mutableStateOf(false) }
+    val showCommits = rememberSaveable { mutableStateOf(false) }
+    val openCommit = rememberSaveable { mutableStateOf<String?>(null) }
+    val subScreenOpen = showHistory.value || showCommits.value || openCommit.value != null
     val requestedBot = (noticeTarget as? NoticeTarget.Chat)?.bot
     val selectedBot = rememberSaveable { mutableStateOf<String?>(null) }
     val bot = selectBot(bots, selectedBot.value, requestedBot)
     val showNewConversationDialog = rememberSaveable { mutableStateOf(false) }
     val onRequestHandled = { container.noticeTarget.value = null }
-    val watchUnread = shouldWatchUnread(showSettings.value, showHistory.value)
+    val watchUnread = shouldWatchUnread(showSettings.value, subScreenOpen)
     // The activity ViewModelStore keeps one model for each device and bot key.
     val summaries = bots.map { entry ->
         key(entry.name) {
@@ -127,6 +133,8 @@ fun HomeScreen(
         if (noticeTarget != null) {
             showSettings.value = false
             showHistory.value = false
+            showCommits.value = false
+            openCommit.value = null
         }
         when (val target = noticeTarget) {
             is NoticeTarget.Approvals -> {
@@ -165,11 +173,11 @@ fun HomeScreen(
         tab = displayedTab,
         statusLoaded = statusState.status != null,
         settingsOpen = showSettings.value,
-        historyOpen = showHistory.value
+        historyOpen = subScreenOpen
     )
     val watchUsage = shouldWatchUsage(
         tab = selectedTab.value,
-        settingsOpen = showSettings.value || showHistory.value
+        settingsOpen = showSettings.value || subScreenOpen
     )
     val currentStatusInterval = statusInterval(if (showSettings.value) HomeTab.STATUS else displayedTab)
 
@@ -213,6 +221,8 @@ fun HomeScreen(
         showModeDialog = showModeDialog,
         showSettings = showSettings,
         showHistory = showHistory,
+        showCommits = showCommits,
+        openCommit = openCommit,
         selectedTab = selectedTab,
         displayedTab = displayedTab,
         approvalsEnabled = approvalsEnabled,
@@ -259,6 +269,8 @@ private fun HomeContent(
     showModeDialog: MutableState<Boolean>,
     showSettings: MutableState<Boolean>,
     showHistory: MutableState<Boolean>,
+    showCommits: MutableState<Boolean>,
+    openCommit: MutableState<String?>,
     selectedTab: MutableState<HomeTab>,
     displayedTab: HomeTab,
     approvalsEnabled: Boolean,
@@ -268,8 +280,10 @@ private fun HomeContent(
 ) {
     val chatBot = if (displayedTab == HomeTab.CHAT) bot else null
     val chatEntry = bots.firstOrNull { it.name == chatBot }
+    val commit = commitRef(openCommit.value)
+    val tabVisible = !showSettings.value && !showHistory.value && !showCommits.value && commit == null
     BackHandler(
-        enabled = !showSettings.value && !showHistory.value &&
+        enabled = tabVisible &&
             displayedTab == HomeTab.CHAT && bot != null && bots.size > 1 &&
             !showNewConversationDialog.value
     ) {
@@ -315,6 +329,26 @@ private fun HomeContent(
                 onBack = { showHistory.value = false },
                 modifier = Modifier.weight(1f)
             )
+        } else if (commit != null) {
+            CommitScreen(
+                pairing = pairing,
+                container = container,
+                commit = commit,
+                onOpenList = {
+                    openCommit.value = null
+                    showCommits.value = true
+                },
+                onBack = { openCommit.value = null },
+                modifier = Modifier.weight(1f)
+            )
+        } else if (showCommits.value) {
+            CommitListScreen(
+                pairing = pairing,
+                container = container,
+                onOpen = { openCommit.value = it.path },
+                onBack = { showCommits.value = false },
+                modifier = Modifier.weight(1f)
+            )
         } else {
             HomeTopBar(
                 title = chatEntry?.label ?: homeTabTitle(displayedTab),
@@ -337,15 +371,16 @@ private fun HomeContent(
                 }
             )
         }
-        if (!showSettings.value && !showHistory.value && displayedTab == HomeTab.STATUS) {
+        if (tabVisible && displayedTab == HomeTab.STATUS) {
             StatusScreen(
                 viewModel = statusViewModel,
                 onPairAgain = onUnpair,
                 onOpenHistory = { showHistory.value = true },
+                onOpenCommits = { showCommits.value = true },
                 modeCard = modeCard,
                 modifier = Modifier.weight(1f)
             )
-        } else if (!showSettings.value && !showHistory.value && displayedTab == HomeTab.CHAT) {
+        } else if (tabVisible && displayedTab == HomeTab.CHAT) {
             ChatSaveableStateProvider(
                 holder = chatSaveableStateHolder,
                 key = pairing.deviceId
@@ -357,6 +392,7 @@ private fun HomeContent(
                     summaries = summaries,
                     bot = bot,
                     onOpenBot = { selectedBot.value = it },
+                    onOpenCommit = { openCommit.value = it.path },
                     groupRunning = if (statusState.status?.approvals == false) {
                         null
                     } else {
@@ -366,7 +402,7 @@ private fun HomeContent(
                     modifier = Modifier.weight(1f)
                 )
             }
-        } else if (!showSettings.value && !showHistory.value && displayedTab == HomeTab.USAGE) {
+        } else if (tabVisible && displayedTab == HomeTab.USAGE) {
             UsageScreen(
                 viewModel = usageViewModel,
                 onPairAgain = onUnpair,
@@ -374,7 +410,7 @@ private fun HomeContent(
                 botLabels = bots.associate { it.name to it.label },
                 modifier = Modifier.weight(1f)
             )
-        } else if (!showSettings.value && !showHistory.value && displayedTab == HomeTab.APPROVALS && approvalsEnabled) {
+        } else if (tabVisible && displayedTab == HomeTab.APPROVALS && approvalsEnabled) {
             ApprovalsScreen(
                 pairing = pairing,
                 container = container,
@@ -382,7 +418,7 @@ private fun HomeContent(
                 modifier = Modifier.weight(1f)
             )
         }
-        if (!showSettings.value && !showHistory.value &&
+        if (tabVisible &&
             (displayedTab != HomeTab.CHAT || shouldShowChatBottomBar(bot, bots.size))
         ) {
             HomeNavigationBar(

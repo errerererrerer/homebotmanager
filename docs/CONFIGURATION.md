@@ -43,6 +43,13 @@ service = "example-server"
 command = ["/absolute/path/to/example-model.sh", "example"]
 running_bots = ["bot-one"]
 stopped_bots = ["bot-two"]
+
+# Optional Git repositories for commit history.
+# [[repos]]
+# name = "example"
+# path = "/absolute/path/to/repository"
+# git = ["git"]
+# since = 2027-01-01T00:00:00Z
 ```
 
 | Field | Required | Default | Meaning |
@@ -59,6 +66,7 @@ stopped_bots = ["bot-two"]
 | `photos` | No | `false` | Whether bots can see photos; `/v1/status` returns this value. |
 | `bots` | No | Built-in five bots | Array of `[[bots]]` tables; omission uses the built-in defaults. |
 | `models` | No | None | Array of `[[models]]` tables; omission disables model switching. |
+| `repos` | No | `()` | Optional array of `[[repos]]` tables for commit history. |
 | `[[bots]].name` | Yes | None | Unique bot name matching the validated name rules. |
 | `[[bots]].port` | Yes | None | Unique bot API port. |
 | `[[bots]].label` | No | `name` | Display label for the bot. |
@@ -69,8 +77,14 @@ stopped_bots = ["bot-two"]
 | `[[models]].running_bots` | No | `[]` | Bots that must be running for this model. |
 | `[[models]].stopped_bots` | No | `[]` | Bots that must be stopped for this model. |
 | `[[models]].model` | No | Not set | Optional non-empty model name in the program; links this `[[models]]` entry to a detected Basalt or llama-server model. |
+| `[[repos]].name` | Yes | None | Unique repository name using letters, digits, dot, underscore or hyphen. |
+| `[[repos]].path` | Yes | None | Absolute repository path visible to the configured Git command; it is not resolved or checked locally. |
+| `[[repos]].git` | No | `["git"]` | Nonempty argument vector used to run Git without a shell. |
+| `[[repos]].since` | No | Not set | Optional timezone-aware TOML datetime; commits at or after this time are included. |
 
 Omitting `bots` uses the built-in defaults. Omitting `models` or using `models = []` disables model switching, and `approvals = false` hides the approval queue and its app controls.
+
+With `[[repos]]`, the phone shows the changes of each commit. If a bot can write to the repository, run Git in the same place as the bot, for example `git = ["docker", "exec", "-u", "bot", "bot-one", "timeout", "10", "git"]`, with `path` as seen there. Set `since` to the moment you turn the preview on to show only new commits.
 
 With separate files, `bots_dir` contains `<name>.env` and a matching `<name>/` directory for each bot. With the Hermes layout, the `default` bot uses `.env`, `config.yaml` and `state.db` directly in the Hermes root, and each profile uses the same files in `profiles/<name>/`.
 

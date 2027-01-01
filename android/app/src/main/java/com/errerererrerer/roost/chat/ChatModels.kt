@@ -1,5 +1,6 @@
 package com.errerererrerer.roost.chat
 
+import com.errerererrerer.roost.commits.CommitRef
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -54,7 +55,8 @@ data class ChatMessage(
     val origin: Origin = Origin.APP,
     val time: Long? = null,
     val files: List<ChatFile> = emptyList(),
-    val stats: MessageStats? = null
+    val stats: MessageStats? = null,
+    val commit: CommitRef? = null
 )
 
 data class ChatSummary(
@@ -86,7 +88,8 @@ private data class RemoteMessageDto(
     val author: String,
     val text: String,
     val time: Long? = null,
-    val stats: MessageStats? = null
+    val stats: MessageStats? = null,
+    val commit: CommitRef? = null
 )
 
 @Serializable
@@ -154,7 +157,8 @@ fun parseRemotePage(body: String): RemotePage? = try {
                 text = message.text,
                 origin = origin,
                 time = message.time,
-                stats = message.stats
+                stats = message.stats,
+                commit = message.commit?.takeIf { it.isValid && origin == Origin.SCRIPT }
             )
         },
         lastId = page.lastId,

@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.21.0] - 2027-01-01
+
+Shows on the phone what each commit changed.
+
+### Added
+
+- A screen with the changes of a commit: removed lines in red, added lines in green, line numbers on the left
+- A message about a new commit has the button "See changes", and the Status tab opens a list of recent commits
+- The server reads the repositories named in `[[repos]]` in its settings; without them the preview stays off
+- The server hides known kinds of keys, tokens and passwords before it sends any line, and shows files such as `.env` by name only
+
+### Changed
+
+- A model switch during a bot order now says that an order is running
+
+### Fixed
+
+- A copy of the order script in another folder no longer makes the bots look busy
+
+Good to know:
+- Set `since` in `[[repos]]` to show only commits made after that moment
+- The secret filter knows only common patterns, so keep secrets out of your repositories
+
 ## [0.20.0] - 2027-01-01
 
 Works with a standard Hermes folder, finds your models and switches between them.

@@ -48,6 +48,13 @@ service = "example-server"
 command = ["/absolute/path/to/example-model.sh", "example"]
 running_bots = ["bot-one"]
 stopped_bots = ["bot-two"]
+
+# Optional Git repositories for commit history.
+# [[repos]]
+# name = "example"
+# path = "/absolute/path/to/repository"
+# git = ["git"]
+# since = 2027-01-01T00:00:00Z
 """
 EXPECTED_ENDPOINTS = {
     "/v1/pair",
@@ -62,6 +69,9 @@ EXPECTED_ENDPOINTS = {
     "/v1/approvals",
     "/v1/approvals/{id}",
     "/v1/notices",
+    "/v1/commits",
+    "/v1/commits/{repo}/{sha}",
+    "/v1/commits/{repo}/{sha}/files/{index}",
 }
 REQUIRED_SNIPPETS = (
     "python -m roost serve",
@@ -153,6 +163,10 @@ NESTED_SETTING_SNIPPETS = (
     "`[[models]].running_bots`",
     "`[[models]].stopped_bots`",
     "`[[models]].model`",
+    "`[[repos]].name`",
+    "`[[repos]].path`",
+    "`[[repos]].git`",
+    "`[[repos]].since`",
 )
 HERMES_README_SNIPPETS = (
     "$HERMES_HOME",
@@ -226,6 +240,7 @@ API_MODEL_SNIPPETS = (
 )
 MODE_FAILURE_DETAILS = (
     "bots busy",
+    "order running",
     "bot settings not supported",
     "context too small",
     "unload failed",
@@ -282,9 +297,10 @@ def _endpoint_paths(text: str) -> list[str]:
 
 
 def test_example_settings_load() -> None:
-    """The example contains exact bot and model settings and loads successfully."""
+    """The example contains exact bot, model and repository settings and loads successfully."""
     text = EXAMPLE_PATH.read_text(encoding="utf-8")
     assert text == EXPECTED_EXAMPLE
+    assert "# [[repos]]" in text
     data = tomllib.loads(text)
 
     assert data == {
@@ -313,6 +329,7 @@ def test_example_settings_load() -> None:
             }
         ],
     }
+    assert "repos" not in data
     settings = load_settings(EXAMPLE_PATH)
     assert settings == Settings(
         host="127.0.0.1",
@@ -343,6 +360,7 @@ def test_example_settings_load() -> None:
     assert settings.model_url == ""
     assert settings.bot_home == ""
     assert settings.photos is False
+    assert settings.repos == tuple()
 
 
 def test_readme_heading_levels_match() -> None:
@@ -374,7 +392,7 @@ def test_readme_example_matches_settings_example() -> None:
 
 
 def test_api_endpoints_are_complete() -> None:
-    """The API document lists exactly the twelve public HTTP endpoints."""
+    """The API document lists exactly the public HTTP endpoints."""
     assert _endpoint_paths(_read_doc("API.md")) == sorted(EXPECTED_ENDPOINTS)
 
 

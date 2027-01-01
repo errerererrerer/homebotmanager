@@ -22,6 +22,7 @@ from .audit import write_audit
 from .bot_client import ask_bot
 from .bots import BotRegistry
 from .chat import ChatService, create_router as create_chat_router
+from .commits import create_router as create_commits_router
 from .config import Settings
 from .decisions import create_decision_router
 from .delivery import BotFiles
@@ -168,6 +169,7 @@ def create_app(
     )
     app.include_router(create_status_router(settings, registry, subprocess.run, opener=opener))
     app.include_router(create_files_router(app.state.files))
+    app.include_router(create_commits_router(settings.repos))
     usage = UsageDependencies(
         settings.bots_dir,
         Path("/proc"),
@@ -227,6 +229,7 @@ def create_app(
             NoteStyle(settings.note_prefix, settings.note_aside),
             bots=bot_names,
             response_stats=response_stats,
+            repos=settings.repos,
         )
     )
     approval_reader = ApprovalReader(settings.bots_dir)

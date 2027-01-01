@@ -296,6 +296,7 @@ class ModeViewModelTest {
     fun knownFailureDetailsMapToSpecificErrors() {
         val cases = listOf(
             "bots busy" to ModeError.BOTS_BUSY,
+            "order running" to ModeError.ORDER_RUNNING,
             "bot settings not supported" to ModeError.BOT_SETTINGS_NOT_SUPPORTED,
             "context too small" to ModeError.CONTEXT_TOO_SMALL,
             "unload failed" to ModeError.UNLOAD_FAILED,

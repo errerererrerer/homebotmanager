@@ -34,3 +34,10 @@ service = "example-server"
 command = ["/absolute/path/to/example-model.sh", "example"]
 running_bots = ["bot-one"]
 stopped_bots = ["bot-two"]
+
+# Optional Git repositories for commit history.
+# [[repos]]
+# name = "example"
+# path = "/absolute/path/to/repository"
+# git = ["git"]
+# since = 2027-01-01T00:00:00Z

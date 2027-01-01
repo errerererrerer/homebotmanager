@@ -30,6 +30,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.errerererrerer.roost.R
+import com.errerererrerer.roost.commits.CommitRef
+import com.errerererrerer.roost.theme.SecondaryButton
 import com.errerererrerer.roost.theme.replyTextStyle
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
@@ -70,7 +72,8 @@ private fun messageStatsText(parts: List<MessageStatPart>): String {
 private fun MessageContent(
     message: ChatMessage,
     replyText: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenCommit: (CommitRef) -> Unit = {}
 ) {
     val context = LocalContext.current
     Column(
@@ -128,6 +131,12 @@ private fun MessageContent(
             )
         }
         MessageFileNames(message.files)
+        message.commit?.let { commit ->
+            SecondaryButton(
+                text = stringResource(R.string.commit_open),
+                onClick = { onOpenCommit(commit) }
+            )
+        }
         if (message.author == Author.USER && message.origin == Origin.APP) {
             Text(
                 text = stringResource(R.string.chat_delivered),
@@ -139,7 +148,7 @@ private fun MessageContent(
 }
 
 @Composable
-internal fun MessageBubble(message: ChatMessage) {
+internal fun MessageBubble(message: ChatMessage, onOpenCommit: (CommitRef) -> Unit = {}) {
     if (message.author == Author.USER) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             Surface(
@@ -161,7 +170,8 @@ internal fun MessageBubble(message: ChatMessage) {
         MessageContent(
             message = message,
             replyText = true,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
+            onOpenCommit = onOpenCommit
         )
     }
 }
@@ -243,6 +253,7 @@ internal fun ChatMessageList(
     detail: String?,
     listState: LazyListState,
     onRemoveQueued: (Int) -> Unit,
+    onOpenCommit: (CommitRef) -> Unit,
     modifier: Modifier
 ) {
     LazyColumn(
@@ -251,7 +262,7 @@ internal fun ChatMessageList(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         items(messages) { message ->
-            MessageBubble(message = message)
+            MessageBubble(message = message, onOpenCommit = onOpenCommit)
         }
         if (showProgress) {
             item {

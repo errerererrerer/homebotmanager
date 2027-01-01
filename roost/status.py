@@ -130,11 +130,25 @@ def queue_held(bots_dir: Path) -> bool:
     return (bots_dir / "planner-dispatch.hold").exists()
 
 
-def group_running(runner: CommandRunner, timeout: float = 5.0) -> bool | None:
+def _ere_literal(text: str) -> str:
+    """Escape POSIX ERE metacharacters without escaping literal spaces."""
+    special = ".^$*+?()[]{}|\\"
+    return "".join(f"\\{char}" if char in special else char for char in text)
+
+
+def _group_pattern(bots_dir: Path) -> str:
+    """Build one ERE for the configured workflow script and its resolved alias."""
+    workflow = bots_dir / "workflow"
+    scripts = tuple(dict.fromkeys((workflow / "run-group.sh", workflow.resolve() / "run-group.sh")))
+    alternatives = "|".join(_ere_literal(str(script)) for script in scripts)
+    return rf"^(bash|/bin/bash|/usr/bin/bash) ({alternatives})( |$)"
+
+
+def group_running(runner: CommandRunner, bots_dir: Path, timeout: float = 5.0) -> bool | None:
     """Return the dispatcher state, or None when pgrep cannot determine it."""
     try:
         result = runner(
-            ["pgrep", "-f", r"^(/usr)?(/bin/)?bash [^ ]*run-group[^ ]*\.sh"],
+            ["pgrep", "-f", _group_pattern(bots_dir)],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -194,7 +208,7 @@ def create_router(
                 detected = ()
                 with suppress(Exception):
                     detected = detected_future.result()
-            group_state = group_running(runner) if settings.approvals else None
+            group_state = group_running(runner, settings.bots_dir) if settings.approvals else None
             plan_progress = progress_reader.read(group_state, request_time=request_time) if settings.approvals else None
             entries, remaining = _model_entries(model_configs, services, detected)
             return {

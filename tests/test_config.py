@@ -1,5 +1,6 @@
 """Tests for loading and validating the TOML server configuration."""
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -51,6 +52,14 @@ def _assert_invalid_models(path: Path, text: str) -> None:
     assert str(exc_info.value) == "Invalid models configuration"
 
 
+def _assert_invalid_repos(path: Path, text: str) -> None:
+    """Require the sanitized repository error for one invalid value."""
+    _append_bots(path, text)
+    with pytest.raises(ValueError, match="repos") as exc_info:
+        load_settings(path)
+    assert str(exc_info.value) == "Invalid repos configuration"
+
+
 def test_load_valid_settings(config_path: Path, tmp_path: Path) -> None:
     """A valid TOML file produces all settings with their expected values."""
     settings = load_settings(config_path)
@@ -61,6 +70,55 @@ def test_load_valid_settings(config_path: Path, tmp_path: Path) -> None:
         bots_dir=tmp_path / "bots",
         state_dir=tmp_path / "state",
     )
+
+
+def test_repos_preserve_order_defaults_and_aware_since(config_path: Path, tmp_path: Path) -> None:
+    """Repository tables retain order, command defaults and timezone-aware since values."""
+    missing = tmp_path / "missing-repository"
+    assert not missing.exists()
+    _append_bots(
+        config_path,
+        f"""
+[[repos]]
+name = "Repo.One"
+path = "{missing}"
+since = 2027-01-01T12:00:00+02:00
+
+[[repos]]
+name = "repo_two"
+path = "/another/repository"
+git = ["custom-git", "--flag"]
+""",
+    )
+
+    settings = load_settings(config_path)
+
+    assert settings.repos == (
+        config.RepoConfig(
+            name="Repo.One",
+            path=str(missing),
+            since=datetime(2027, 1, 1, 12, 0, tzinfo=timezone(timedelta(hours=2))),
+        ),
+        config.RepoConfig(
+            name="repo_two",
+            path="/another/repository",
+            git=("custom-git", "--flag"),
+        ),
+    )
+
+
+def test_missing_repos_means_empty(config_path: Path) -> None:
+    """An omitted repository array preserves the empty default."""
+    repos = load_settings(config_path).repos
+    assert repos == tuple()
+
+
+def test_empty_repos_means_empty(config_path: Path) -> None:
+    """An explicit empty repository array has the same empty default."""
+    _append_bots(config_path, "repos = []\n")
+
+    repos = load_settings(config_path).repos
+    assert repos == tuple()
 
 
 def test_missing_bots_uses_default_bots(config_path: Path) -> None:
@@ -598,3 +656,91 @@ def test_model_config_model_rejects_invalid_values(config_path: Path, raw_model:
     with pytest.raises(ValueError) as exc_info:
         load_settings(config_path)
     assert str(exc_info.value) == "Invalid models configuration"
+
+
+@pytest.mark.parametrize(
+    "raw_repos",
+    ['repos = "not-a-list"', "repos = 1", 'repos = ["not-a-table"]'],
+)
+def test_invalid_repos_containers(config_path: Path, raw_repos: str) -> None:
+    """Non-list repository values and non-table entries are refused."""
+    _assert_invalid_repos(config_path, raw_repos)
+
+
+def test_too_many_repos(config_path: Path) -> None:
+    """More than ten repository tables are refused."""
+    tables = "\n".join(f'[[repos]]\nname = "repo-{index}"\npath = "/repo/{index}"\n' for index in range(11))
+
+    _assert_invalid_repos(config_path, tables)
+
+
+def test_ten_repos_are_accepted(config_path: Path) -> None:
+    """Exactly ten repository tables remain valid."""
+    tables = "\n".join(f'[[repos]]\nname = "repo-{index}"\npath = "/repo/{index}"\n' for index in range(10))
+    _append_bots(config_path, tables)
+
+    assert len(load_settings(config_path).repos) == 10
+
+
+@pytest.mark.parametrize(
+    "raw_repos",
+    [
+        '[[repos]]\npath = "/repo"\n',
+        '[[repos]]\nname = "repo"\n',
+        '[[repos]]\nname = "repo"\npath = "/repo"\nextra = "value"\n',
+    ],
+)
+def test_invalid_repo_fields(config_path: Path, raw_repos: str) -> None:
+    """Missing required fields and unknown repository fields are refused."""
+    _assert_invalid_repos(config_path, raw_repos)
+
+
+@pytest.mark.parametrize("name", ["", "...", "a" * 65, "bot/name", "bad name"])
+def test_invalid_repo_names(config_path: Path, name: str) -> None:
+    """Repository names enforce the documented alphabet, length and dot rule."""
+    _assert_invalid_repos(config_path, f'[[repos]]\nname = "{name}"\npath = "/repo"\n')
+
+
+@pytest.mark.parametrize("name", ["A.b_c-d", "_", "-", ".a", "a" * 64])
+def test_valid_repo_names(config_path: Path, name: str) -> None:
+    """Repository names accept every documented character and the 64-character boundary."""
+    _append_bots(config_path, f'[[repos]]\nname = "{name}"\npath = "/repo"\n')
+
+    assert load_settings(config_path).repos[0].name == name
+
+
+def test_duplicate_repo_names(config_path: Path) -> None:
+    """Two repository tables cannot reuse one name."""
+    tables = '[[repos]]\nname = "same"\npath = "/one"\n' + '[[repos]]\nname = "same"\npath = "/two"\n'
+
+    _assert_invalid_repos(config_path, tables)
+
+
+@pytest.mark.parametrize("raw_path", ['"relative/path"', '""', "1", "true", '"bad\\u0000/path"'])
+def test_invalid_repo_paths(config_path: Path, raw_path: str) -> None:
+    """Repository paths must be absolute, nonempty text without NUL."""
+    _assert_invalid_repos(config_path, f'[[repos]]\nname = "repo"\npath = {raw_path}\n')
+
+
+@pytest.mark.parametrize("raw_name", ["1", "true", "[]"])
+def test_invalid_repo_name_types(config_path: Path, raw_name: str) -> None:
+    """Repository names must be text rather than another TOML type."""
+    _assert_invalid_repos(config_path, f'[[repos]]\nname = {raw_name}\npath = "/repo"\n')
+
+
+@pytest.mark.parametrize(
+    "raw_git",
+    ['"git"', "[]", '[""]', "[1]", "[true]", '["git", ""]', '["git", "bad\\u0000"]'],
+)
+def test_invalid_repo_git(config_path: Path, raw_git: str) -> None:
+    """Repository commands are nonempty argument lists without empty or NUL words."""
+    _assert_invalid_repos(config_path, f'[[repos]]\nname = "repo"\npath = "/repo"\ngit = {raw_git}\n')
+
+
+@pytest.mark.parametrize(
+    "raw_since",
+    ["2027-01-01", "2027-01-01T12:00:00", '"2027-01-01T12:00:00Z"', "1", "true"],
+)
+def test_invalid_repo_since(config_path: Path, raw_since: str) -> None:
+    """Repository since values require an aware TOML datetime."""
+    _assert_invalid_repos(config_path, f'[[repos]]\nname = "repo"\npath = "/repo"\nsince = {raw_since}\n')

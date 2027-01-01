@@ -2,7 +2,7 @@
 
 <img src="docs/logo.svg" alt="Roost logo" width="128">
 
-Roost connects an Android phone to Hermes Agent bots running on one PC; the repository contains the Python server in `roost/` and the Android app in `android/`. It provides signed remote control, status, conversations and approval workflows.
+Roost connects an Android phone to Hermes Agent bots running on one PC; the repository contains the Python server in `roost/` and the Android app in `android/`. It provides signed remote control, status, conversations, approval workflows and a preview of the changes in each commit.
 
 <img src="docs/screenshots/status.png" alt="Status screen" width="200"> <img src="docs/screenshots/chat.png" alt="Chat screen" width="200"> <img src="docs/screenshots/usage.png" alt="Usage screen" width="200"> <img src="docs/screenshots/settings-dark.png" alt="Dark settings screen" width="200">
 

@@ -8,4 +8,8 @@
 - State directories use mode 0700 and state files mode 0600. Audit events contain no message content, signatures, keys, or pairing codes.
 - Tokens, keys, the PC address, and signing files are never committed.
 
+## Commit preview
+
+The server hides secrets in commit texts and changed lines before it sends them: known API keys and tokens, `Bearer` values, passwords in addresses, private key blocks, and quoted values assigned to names that end with `password`, `secret`, `token` or `api_key`. Files such as `.env`, `*.pem`, `*.key`, keystores and everything in a `secrets` folder are listed by name only. The filter knows only common patterns, so keep secrets out of repositories. Git runs read-only, and the settings of a repository cannot start programs or use the network.
+
 [Back to README](../README.md)

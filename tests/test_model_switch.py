@@ -238,8 +238,10 @@ def test_busy_bot_is_rejected_before_settings(tmp_path: Path, status: BotStatus)
 def test_running_group_is_rejected(tmp_path: Path) -> None:
     """An enabled approvals queue blocks the switch before any model request."""
     settings = replace(_settings(tmp_path), approvals=True)
-    with patch("roost.model_switch.group_running", return_value=True):
-        opener = _failure(settings, SwitchPlan(None, _model(), None), "bots busy", None)
+    runner = Mock()
+    with patch("roost.model_switch.group_running", return_value=True) as group_running:
+        opener = _failure(settings, SwitchPlan(None, _model(), None), "order running", None, runner=runner)
+    group_running.assert_called_once_with(runner, settings.bots_dir)
     assert opener.call_count == 0
 
 

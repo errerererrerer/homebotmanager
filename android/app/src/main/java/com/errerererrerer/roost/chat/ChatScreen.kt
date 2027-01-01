@@ -44,6 +44,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.errerererrerer.roost.AppContainer
 import com.errerererrerer.roost.R
+import com.errerererrerer.roost.commits.CommitRef
 import com.errerererrerer.roost.notices.Notifier
 import com.errerererrerer.roost.pairing.Pairing
 import com.errerererrerer.roost.status.BotEntry
@@ -73,6 +74,7 @@ fun ChatScreen(
     summaries: Map<String, ChatSummary>,
     bot: String?,
     onOpenBot: (String) -> Unit,
+    onOpenCommit: (CommitRef) -> Unit,
     groupRunning: Boolean? = null,
     photos: Boolean? = null,
     modifier: Modifier = Modifier
@@ -92,6 +94,7 @@ fun ChatScreen(
                 bot = bot,
                 groupRunning = groupRunning,
                 photos = photos,
+                onOpenCommit = onOpenCommit,
                 modifier = modifier
             )
         }
@@ -224,6 +227,7 @@ private fun ChatConversation(
     bot: String,
     groupRunning: Boolean?,
     photos: Boolean?,
+    onOpenCommit: (CommitRef) -> Unit,
     modifier: Modifier
 ) {
     val viewModel: ChatViewModel = chatViewModel(pairing, bot, container)
@@ -289,6 +293,7 @@ private fun ChatConversation(
             detail = state.detail,
             listState = listState,
             onRemoveQueued = viewModel::removeQueued,
+            onOpenCommit = onOpenCommit,
             modifier = Modifier.weight(1f)
         )
         if (groupRunning == true) {

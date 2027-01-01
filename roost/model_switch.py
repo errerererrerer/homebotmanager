@@ -87,14 +87,16 @@ class ModelSwitchService:
     def _check_bots(self) -> None:
         try:
             statuses = self.registry.statuses()
-            grouped = group_running(self.runner) if self.settings.approvals else None
+            grouped = group_running(self.runner, self.settings.bots_dir) if self.settings.approvals else None
         except (OSError, RuntimeError, ValueError):
             raise JobFailure("bots busy") from None
         busy = any(
             status.state == "unresponsive" or (status.state == "running" and (status.tasks or 0) > 0)
             for status in statuses
         )
-        if busy or grouped is True:
+        if grouped is True:
+            raise JobFailure("order running")
+        if busy:
             raise JobFailure("bots busy")
 
     def _prepare(self, target: DetectedModel) -> tuple:

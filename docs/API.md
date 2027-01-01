@@ -16,6 +16,9 @@
 | `GET` | `/v1/approvals` | List orders waiting for approval. |
 | `POST` | `/v1/approvals/{id}` | Save an `approve` or `reject` decision; the server does not run the order. |
 | `POST` | `/v1/notices` | Wait for phone chat, order and bot message notices with a resumable cursor. |
+| `GET` | `/v1/commits` | List the newest 50 commits of the configured repositories. |
+| `GET` | `/v1/commits/{repo}/{sha}` | Read the description and the changed files of one commit. |
+| `GET` | `/v1/commits/{repo}/{sha}/files/{index}` | Read the changed lines of one file, at most 500 from the optional `offset`. |
 | `POST` | `/v1/files/{file_id}` | Upload one raw file chunk at the required offset query parameter. |
 
 FastAPI documentation routes `/docs`, `/redoc`, and `/openapi.json` are disabled.
@@ -42,6 +45,10 @@ The `gpus` list contains every NVIDIA card read with `nvidia-smi` and every AMD 
 
 `GET /v1/status` returns a `models` list containing configured and detected entries. Each entry has `id`, `label`, `state`, `program` and `loaded`. `program` is `Basalt`, `Ollama`, `llama-server` or `null`; `loaded` is `true`, `false` or `null`. The `mode` field contains the detected model ID used by the bots or the legacy `current_mode` result, including `mixed`. The response does not contain model addresses, paths or context.
 
-`POST /v1/mode` accepts `mode` equal to a detected identifier `basalt/<name>`, `ollama/<name>` or `llama-server/<name>`, or the `id` of a `[[models]]` entry as before. `GET /v1/mode/{job_id}` returns the job result. For a failed job, `detail` can be `bots busy`, `bot settings not supported`, `context too small`, `unload failed`, `load failed`, `test failed` or `bot settings not saved`; the legacy script result remains `script failed`. The `reason` key is absent when the error occurs before the model is started. After startup, it is `previous model restored` or `previous model not restored`; for a script, it contains at most the last 4000 characters of its result. During detected model switching, `detail` and `reason` contain no secrets, addresses or model response content.
+`POST /v1/mode` accepts `mode` equal to a detected identifier `basalt/<name>`, `ollama/<name>` or `llama-server/<name>`, or the `id` of a `[[models]]` entry as before. `GET /v1/mode/{job_id}` returns the job result. For a failed job, `detail` can be `order running`, `bots busy`, `bot settings not supported`, `context too small`, `unload failed`, `load failed`, `test failed` or `bot settings not saved`; the legacy script result remains `script failed`. The `reason` key is absent when the error occurs before the model is started. After startup, it is `previous model restored` or `previous model not restored`; for a script, it contains at most the last 4000 characters of its result. During detected model switching, `detail` and `reason` contain no secrets, addresses or model response content.
+
+The `/v1/commits` addresses read the repositories from `[[repos]]` and answer 404 with `not found` for an unknown or too old commit, and 503 with `git error` when Git fails or needs more than 10 seconds. The list contains `repo`, `sha`, `subject` and `time`; its `available` field is `false` when no repository is configured. The commit adds `body`, `additions`, `deletions`, `more_files` and at most 300 `files` with `index`, `path`, `old_path`, `status`, `additions`, `deletions`, `binary` and `hidden`. A merge is compared with its first parent. Each line of a file has `kind` (`hunk`, `context`, `added` or `removed`), the `old` and `new` line numbers and `text` of at most 1000 characters; `next_offset` is `null` on the last page, and `too_large` is `true` when the change of one file exceeds 5 MiB.
+
+A script message in `GET /v1/messages/{bot}` has a `commit` object with `repo` and `sha` when its first line contains `commit <sha> (<repo>)` and the repository is configured.
 
 [Back to README](../README.md)

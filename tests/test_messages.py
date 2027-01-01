@@ -15,7 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from roost.app import create_app
-from roost.config import DEFAULT_BOTS, BotConfig, Settings
+from roost.config import DEFAULT_BOTS, BotConfig, RepoConfig, Settings
 from roost.messages import (
     NOTE_INTRO,
     BotMessage,
@@ -772,3 +772,27 @@ def test_messages_endpoint_does_not_wait_for_an_old_bot_message(tmp_path: Path) 
     }
     response_stats.collect_now.assert_not_called()
     response_stats.messages.assert_called_once_with("bot-coder", (1,))
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_messages_endpoint_names_the_commit_of_a_script_message(tmp_path: Path, enabled: bool) -> None:
+    """Only a script message gets a commit, and only from a configured repository."""
+    text = "Coder – new commit 4a3c80b (demo)"
+    _create_database(
+        tmp_path / "bots" / "bot-coder" / "state.db",
+        [("telegram-session", "telegram")],
+        [
+            _row(1, "assistant", text, timestamp=10.0),
+            _row(2, "user", text, platform="tg-2", timestamp=20.0),
+            _row(3, "user", f"NOTE: {text}", timestamp=30.0),
+            _row(4, "user", "NOTE: report", timestamp=40.0),
+        ],
+    )
+    app = FastAPI()
+    repos = (RepoConfig("demo", "/missing"),) if enabled else ()
+    app.include_router(create_router(tmp_path / "bots", NoteStyle("NOTE: ", ""), repos=repos))
+    with TestClient(app) as client:
+        messages = client.get("/v1/messages/bot-coder").json()["messages"]
+    expected = {"repo": "demo", "sha": "4a3c80b"} if enabled else None
+    assert [message.get("commit") for message in messages] == [None, None, expected, None]
+    assert ["commit" in message for message in messages] == [False, False, enabled, False]

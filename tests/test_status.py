@@ -2,6 +2,7 @@
 
 import base64
 import json
+import re
 import subprocess
 import threading
 import time
@@ -44,6 +45,11 @@ _BOTS = (
 )
 
 
+def _completed(returncode: int, stdout: str = "") -> subprocess.CompletedProcess[str]:
+    """Build one completed command result."""
+    return subprocess.CompletedProcess([], returncode, stdout)
+
+
 @pytest.mark.parametrize(
     ("returncode", "stdout", "expected"),
     [
@@ -57,39 +63,20 @@ _BOTS = (
 )
 def test_service_states_map_command_results(returncode: int, stdout: str, expected: str) -> None:
     """Each systemctl result maps to one safe public service state."""
-    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout))
-
+    runner = Mock(return_value=_completed(returncode, stdout))
     assert service_states(runner, _status_models()) == {
         "first.service": expected,
         "second.service": expected,
     }
+    options = {"stdin": subprocess.DEVNULL, "capture_output": True, "text": True, "timeout": 5.0}
     assert runner.call_args_list == [
-        call(
-            ["systemctl", "--user", "is-active", "first.service"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=5.0,
-        ),
-        call(
-            ["systemctl", "--user", "is-active", "second.service"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=5.0,
-        ),
+        call(["systemctl", "--user", "is-active", name], **options) for name in ("first.service", "second.service")
     ]
 
 
 def test_service_states_convert_timeouts_to_unknown() -> None:
     """A timed-out service is unknown without hiding the other service result."""
-    runner = Mock(
-        side_effect=[
-            subprocess.TimeoutExpired(cmd=["systemctl"], timeout=1.5),
-            subprocess.CompletedProcess(args=[], returncode=0, stdout="active\n"),
-        ]
-    )
-
+    runner = Mock(side_effect=[subprocess.TimeoutExpired(cmd=["systemctl"], timeout=1.5), _completed(0, "active\n")])
     assert service_states(runner, _status_models(), timeout=1.5) == {
         "first.service": "unknown",
         "second.service": "active",
@@ -133,42 +120,21 @@ def _model(
     stopped: tuple[str, ...] = (),
 ) -> ModelConfig:
     """Build one configured model for status selection tests."""
-    return ModelConfig(
-        id=model_id,
-        label=model_id,
-        service=service,
-        command=(f"/bin/{model_id}",),
-        running_bots=running,
-        stopped_bots=stopped,
-    )
+    return ModelConfig(model_id, model_id, service, (f"/bin/{model_id}",), running, stopped)
 
 
 def _status_models() -> tuple[ModelConfig, ...]:
     """Build the two explicit models used by status selection tests."""
     return (
-        ModelConfig(
-            id="first",
-            label="first",
-            service="first.service",
-            command=("/bin/first",),
-            running_bots=("bot-coder", "bot-assistant"),
-        ),
-        ModelConfig(
-            id="second",
-            label="second",
-            service="second.service",
-            command=("/bin/second",),
-            running_bots=("bot-coder",),
-            stopped_bots=("bot-assistant",),
-        ),
+        _model("first", "first.service", running=("bot-coder", "bot-assistant")),
+        _model("second", "second.service", running=("bot-coder",), stopped=("bot-assistant",)),
     )
 
 
 def test_service_states_deduplicates_configured_services() -> None:
     """Two models sharing one service produce exactly one systemctl query."""
     models = (_model("one", "shared.service"), _model("two", "shared.service"))
-    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout="active\n"))
-
+    runner = Mock(return_value=_completed(0, "active\n"))
     assert service_states(runner, models=models) == {"shared.service": "active"}
     assert runner.call_count == 1
     assert runner.call_args.args[0] == ["systemctl", "--user", "is-active", "shared.service"]
@@ -181,7 +147,6 @@ def test_current_mode_uses_the_first_ready_configured_model() -> None:
         _model("second", "second.service"),
     )
     bots = [BotStatus(name="bot-coder", state="running", tasks=1)]
-
     assert current_mode({"first.service": "active", "second.service": "active"}, bots, models=models) == "first"
     assert current_mode({"second.service": "active"}, [], models=models[1:]) == "second"
 
@@ -189,7 +154,6 @@ def test_current_mode_uses_the_first_ready_configured_model() -> None:
 def test_empty_models_have_no_services_or_mode() -> None:
     """An empty model list performs no service query and yields mixed mode."""
     runner = Mock()
-
     assert service_states(runner, models=()) == {}
     assert current_mode({}, [], models=()) == "mixed"
     runner.assert_not_called()
@@ -200,43 +164,113 @@ def test_queue_held_checks_the_dispatch_marker(tmp_path: Path, held: bool) -> No
     """The queue is held exactly when planner-dispatch.hold exists."""
     if held:
         (tmp_path / "planner-dispatch.hold").touch()
-
     assert queue_held(tmp_path) is held
 
 
-@pytest.mark.parametrize(("returncode", "expected"), [(0, True), (1, False), (2, None), (-1, None)])
-def test_group_running_maps_pgrep_exit_codes(returncode: int, expected: bool | None) -> None:
-    """Only pgrep codes zero and one have a definite running-group answer."""
-    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=returncode, stdout=""))
+def _successful_pgrep_runner() -> Mock:
+    """Build a runner whose pgrep finds the group."""
+    return Mock(return_value=_completed(0, ""))
 
-    assert group_running(runner) is expected
+
+def _assert_pgrep_call(runner: Mock, pattern: str, timeout: float = 5.0) -> None:
+    """Assert one pgrep invocation with the captured pattern and options."""
     runner.assert_called_once_with(
-        ["pgrep", "-f", r"^(/usr)?(/bin/)?bash [^ ]*run-group[^ ]*\.sh"],
+        ["pgrep", "-f", pattern],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
-        timeout=5.0,
+        timeout=timeout,
     )
 
 
-def test_group_running_converts_timeout_to_unknown() -> None:
+def _captured_group_pattern(runner: Mock, bots_dir: Path) -> str:
+    """Return the pattern from one successful group check."""
+    assert group_running(runner, bots_dir) is True
+    pattern = runner.call_args.args[0][2]
+    _assert_pgrep_call(runner, pattern)
+    return pattern
+
+
+@pytest.mark.parametrize(("returncode", "expected"), [(0, True), (1, False), (2, None), (-1, None)])
+def test_group_running_maps_pgrep_exit_codes(tmp_path: Path, returncode: int, expected: bool | None) -> None:
+    """Only pgrep codes zero and one have a definite running-group answer."""
+    runner = Mock(return_value=_completed(returncode, ""))
+    assert group_running(runner, tmp_path) is expected
+    _assert_pgrep_call(runner, runner.call_args.args[0][2])
+
+
+def test_group_running_converts_timeout_to_unknown(tmp_path: Path) -> None:
     """A pgrep timeout is unknown rather than a definite false value."""
     runner = Mock(side_effect=subprocess.TimeoutExpired(cmd=["pgrep"], timeout=2.0))
+    assert group_running(runner, tmp_path, timeout=2.0) is None
+    _assert_pgrep_call(runner, runner.call_args.args[0][2], timeout=2.0)
 
-    assert group_running(runner, timeout=2.0) is None
-    assert runner.call_args.kwargs["timeout"] == 2.0
+
+@pytest.mark.parametrize("prefix", ["bash", "/bin/bash", "/usr/bin/bash"])
+@pytest.mark.parametrize("arguments", ["", " --group 50a"])
+def test_group_running_pattern_accepts_exact_script_commands(tmp_path: Path, prefix: str, arguments: str) -> None:
+    """Each bash prefix accepts the configured script with optional arguments."""
+    workflow = tmp_path / "workflow"
+    workflow.mkdir()
+    pattern = _captured_group_pattern(_successful_pgrep_runner(), tmp_path)
+    command = f"{prefix} {workflow / 'run-group.sh'}{arguments}"
+    assert bool(re.search(pattern, command)) is True
+
+
+def test_group_running_pattern_accepts_both_workflow_paths(tmp_path: Path) -> None:
+    """A real workflow symlink accepts both its alias and resolved directory path."""
+    bots_dir = tmp_path / "bots"
+    workflow = bots_dir / "workflow"
+    resolved = tmp_path / "resolved workflow"
+    resolved.mkdir()
+    bots_dir.mkdir()
+    workflow.symlink_to(resolved, target_is_directory=True)
+    pattern = _captured_group_pattern(_successful_pgrep_runner(), bots_dir)
+
+    for script in (workflow / "run-group.sh", resolved / "run-group.sh"):
+        assert bool(re.search(pattern, f"bash {script}")) is True
+
+
+@pytest.mark.parametrize("case", ["subfolder", "copy", "old-name", "backup", "relative", "argument", "other-shell"])
+def test_group_running_pattern_rejects_other_commands(tmp_path: Path, case: str) -> None:
+    """Only the exact configured script immediately after bash can match."""
+    workflow = tmp_path / "workflow"
+    workflow.mkdir()
+    script = workflow / "run-group.sh"
+    pattern = _captured_group_pattern(_successful_pgrep_runner(), tmp_path)
+    commands = {
+        "subfolder": f"bash {tmp_path}/workflow/optimize/run-group.sh",
+        "copy": f"bash {tmp_path / 'copy' / 'run-group.sh'}",
+        "old-name": f"bash {workflow / 'run-group-old.sh'}",
+        "backup": f"bash {script}.bak",
+        "relative": "bash workflow/run-group.sh",
+        "argument": f"bash /bin/echo {script}",
+        "other-shell": f"/bin/sh {script}",
+    }
+    assert bool(re.search(pattern, commands[case])) is False
+
+
+def test_group_running_pattern_escapes_posix_metacharacters(tmp_path: Path) -> None:
+    """Path metacharacters are literals while spaces remain readable in the pattern."""
+    bots_dir = tmp_path / "bots dir.with+chars(1)"
+    workflow = bots_dir / "workflow"
+    workflow.mkdir(parents=True)
+    pattern = _captured_group_pattern(_successful_pgrep_runner(), bots_dir)
+    command = f"/bin/bash {workflow / 'run-group.sh'} --group 50a"
+    assert bool(re.search(pattern, command)) is True
+    assert bool(re.search(pattern, command.replace("dir.with", "dirXwith"))) is False
+
+
+def test_group_running_missing_workflow_returns_false(tmp_path: Path) -> None:
+    """A missing workflow folder still produces one pgrep call and a false result."""
+    runner = Mock(return_value=_completed(1, ""))
+    assert group_running(runner, tmp_path) is False
+    _assert_pgrep_call(runner, runner.call_args.args[0][2])
 
 
 def _settings(tmp_path: Path) -> Settings:
     """Create isolated settings with explicit bots and models for status routes."""
-    return Settings(
-        host="127.0.0.1",
-        port=8650,
-        state_dir=tmp_path / "state",
-        bots_dir=tmp_path / "bots",
-        bots=_BOTS,
-        models=_status_models(),
-    )
+    return Settings("127.0.0.1", 8650, tmp_path / "bots", tmp_path / "state", bots=_BOTS, models=_status_models())
 
 
 def _write_status_order(settings: Settings, progress: str | None = None) -> None:
@@ -315,16 +349,27 @@ def _route_client(
     return TestClient(app)
 
 
+def test_status_route_passes_configured_bots_dir_to_group_check(tmp_path: Path) -> None:
+    """The status route scopes the group check to the configured bots directory."""
+    settings = replace(_settings(tmp_path), models=())
+    registry = Mock(statuses=Mock(return_value=[]))
+    runner = Mock()
+    with patch("roost.status.group_running", return_value=False) as group_running:
+        with _route_client(settings, registry, runner) as client:
+            response = client.get("/v1/status")
+    assert response.status_code == 200
+    assert response.json()["group_running"] is False
+    group_running.assert_called_once_with(runner, settings.bots_dir)
+
+
 @pytest.mark.parametrize("photos", [False, True])
 def test_status_route_returns_the_photos_setting(tmp_path: Path, photos: bool) -> None:
     """The status response exposes both configured photo capabilities."""
     settings = replace(_settings(tmp_path), photos=photos)
     registry = Mock(statuses=Mock(return_value=[]))
-    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=1, stdout=""))
-
+    runner = Mock(return_value=_completed(1, ""))
     with _route_client(settings, registry, runner) as client:
         response = client.get("/v1/status")
-
     assert response.status_code == 200
     assert response.json()["photos"] is photos
 
@@ -333,11 +378,9 @@ def test_status_route_with_no_models_returns_empty_collections(tmp_path: Path) -
     """An explicitly empty model list still returns a complete status response."""
     settings = replace(_settings(tmp_path), models=())
     registry = Mock(statuses=Mock(return_value=[]))
-    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=1, stdout=""))
-
+    runner = Mock(return_value=_completed(1, ""))
     with _route_client(settings, registry, runner) as client:
         response = client.get("/v1/status")
-
     assert response.status_code == 200
     assert response.json() == {
         "request_time": _REQUEST_TIME,
@@ -362,11 +405,9 @@ def test_status_route_with_approvals_disabled_skips_queue_checks(tmp_path: Path)
     registry = Mock(statuses=Mock(return_value=[]))
     runner = Mock()
     clock = Mock(return_value=_REQUEST_TIME)
-
     with patch("roost.plan_progress.PlanProgressReader.read", return_value={"order": None, "waiting": []}) as read:
         with _route_client(settings, registry, runner, clock=clock) as client:
             response = client.get("/v1/status")
-
     assert response.status_code == 200
     assert response.json() == {
         "request_time": _REQUEST_TIME,
@@ -399,9 +440,8 @@ def test_status_route_reads_request_clock_once(tmp_path: Path) -> None:
     )
     _write_status_order(settings, progress=progress)
     registry = Mock(statuses=Mock(return_value=[]))
-    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=""))
+    runner = Mock(return_value=_completed(0, ""))
     clock = Mock(return_value=1704070800.9)
-
     with _route_client(settings, registry, runner, clock=clock) as client:
         response = client.get("/v1/status")
     assert response.status_code == 200
@@ -425,11 +465,9 @@ def test_status_route_reads_plan_progress_with_one_pgrep(
     settings = replace(_settings(tmp_path), models=())
     _write_status_order(settings, progress=progress)
     registry = Mock(statuses=Mock(return_value=[]))
-    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=returncode, stdout=""))
-
+    runner = Mock(return_value=_completed(returncode, ""))
     with _route_client(settings, registry, runner) as client:
         response = client.get("/v1/status")
-
     assert response.status_code == 200
     assert response.json()["group_running"] is expected_running
     assert response.json()["plan_progress"] == {
@@ -463,16 +501,9 @@ def test_status_route_uses_configured_labels_without_commands(tmp_path: Path) ->
         BotStatus(name="bot-coder", state="running", tasks=1),
         BotStatus(name="other", state="stopped", tasks=None),
     ]
-    runner = Mock(
-        side_effect=[
-            subprocess.CompletedProcess(args=[], returncode=0, stdout="active\n"),
-            subprocess.CompletedProcess(args=[], returncode=1, stdout=""),
-        ]
-    )
-
+    runner = Mock(side_effect=[_completed(0, "active\n"), _completed(1, "")])
     with _route_client(settings, registry, runner) as client:
         response = client.get("/v1/status")
-
     assert response.status_code == 200
     payload = response.json()
     assert payload["mode"] == "custom"
@@ -494,15 +525,8 @@ def test_status_route_exposes_model_states_without_extra_queries(tmp_path: Path)
     )
     settings = replace(_settings(tmp_path), models=models)
     registry = Mock(statuses=Mock(return_value=[]))
-    runner = Mock(
-        side_effect=[
-            subprocess.CompletedProcess(args=[], returncode=0, stdout="active\n"),
-            subprocess.CompletedProcess(args=[], returncode=3, stdout="inactive\n"),
-            subprocess.TimeoutExpired(cmd=["systemctl"], timeout=5.0),
-            subprocess.CompletedProcess(args=[], returncode=1, stdout=""),
-        ]
-    )
-
+    timeout = subprocess.TimeoutExpired(cmd=["systemctl"], timeout=5.0)
+    runner = Mock(side_effect=[_completed(0, "active\n"), _completed(3, "inactive\n"), timeout, _completed(1, "")])
     with _route_client(settings, registry, runner) as client:
         response = client.get("/v1/status")
     assert response.status_code == 200
@@ -527,10 +551,8 @@ def test_status_route_returns_the_exact_public_shape(tmp_path: Path) -> None:
     registry = Mock()
     registry.statuses.return_value = _five_statuses()
     runner = _status_runner()
-
     with _route_client(settings, registry, runner) as client:
         response = client.get("/v1/status")
-
     assert response.status_code == 200
     assert response.json() == _expected_status()
     registry.statuses.assert_called_once_with()
@@ -541,7 +563,6 @@ def test_status_route_turns_state_oserror_into_internal_error(tmp_path: Path) ->
     settings = _settings(tmp_path)
     registry = Mock()
     registry.statuses.side_effect = OSError("private state detail")
-
     with _route_client(settings, registry, Mock()) as client:
         response = client.get("/v1/status")
     assert response.status_code == 500
@@ -576,13 +597,7 @@ def _signed_status_headers(
 
 def _status_runner() -> Mock:
     """Return deterministic service and pgrep results for the application route."""
-    return Mock(
-        side_effect=[
-            subprocess.CompletedProcess(args=[], returncode=0, stdout="active\n"),
-            subprocess.CompletedProcess(args=[], returncode=3, stdout="inactive\n"),
-            subprocess.CompletedProcess(args=[], returncode=0, stdout=""),
-        ]
-    )
+    return Mock(side_effect=[_completed(0, "active\n"), _completed(3, "inactive\n"), _completed(0, "")])
 
 
 def test_signed_status_request_returns_the_exact_response(tmp_path: Path) -> None:
@@ -595,15 +610,9 @@ def test_signed_status_request_returns_the_exact_response(tmp_path: Path) -> Non
     device_id = "status-phone"
     save_phone(
         settings.state_dir,
-        Phone(
-            device_id=device_id,
-            device_key=_public_key(device_private),
-            approval_key=_public_key(approval_private),
-            name="Status phone",
-        ),
+        Phone(device_id, _public_key(device_private), _public_key(approval_private), "Status phone"),
     )
     runner = _status_runner()
-
     with (
         patch("roost.bots.BotRegistry.statuses", return_value=_five_statuses()),
         patch("subprocess.run", new=runner),
@@ -612,7 +621,6 @@ def test_signed_status_request_returns_the_exact_response(tmp_path: Path) -> Non
     ):
         with TestClient(create_app(settings)) as client:
             response = client.get("/v1/status", headers=_signed_status_headers(device_private, device_id))
-
     assert response.status_code == 200
     assert response.json() == _expected_status()
 
@@ -625,14 +633,8 @@ def test_disabled_approvals_routes_are_404_after_signature(tmp_path: Path) -> No
     device_id = "status-phone"
     save_phone(
         settings.state_dir,
-        Phone(
-            device_id=device_id,
-            device_key=_public_key(device_private),
-            approval_key=_public_key(approval_private),
-            name="Status phone",
-        ),
+        Phone(device_id, _public_key(device_private), _public_key(approval_private), "Status phone"),
     )
-
     with TestClient(create_app(settings)) as client:
         signed_response = client.get(
             "/v1/approvals",
@@ -649,7 +651,6 @@ def test_disabled_approvals_routes_are_404_after_signature(tmp_path: Path) -> No
             ),
         )
         unsigned_response = client.get("/v1/approvals")
-
     assert signed_response.status_code == 404
     assert decision_response.status_code == 404
     assert unsigned_response.status_code == 401
@@ -666,7 +667,6 @@ def test_status_request_without_signature_is_unauthorized(tmp_path: Path) -> Non
     ):
         with TestClient(create_app(_settings(tmp_path))) as client:
             response = client.get("/v1/status")
-
     assert response.status_code == 401
     assert response.json() == {"detail": "unauthorized"}
     statuses.assert_not_called()
@@ -691,11 +691,9 @@ def test_history_route_paginates_with_before(tmp_path: Path) -> None:
         _write_history_order(settings, order_id)
     registry = Mock(statuses=Mock(return_value=[]))
     runner = Mock()
-
     with _route_client(settings, registry, runner) as client:
         first = client.get("/v1/status/history?limit=2")
         second = client.get("/v1/status/history?before=20261230-000000&limit=2")
-
     assert first.status_code == 200
     assert [order["id"] for order in first.json()["orders"]] == ["20261231-000000", "20261230-000000"]
     assert first.json()["next_before"] == "20261230-000000"
@@ -710,12 +708,10 @@ def test_status_route_does_not_read_history(tmp_path: Path) -> None:
     """The existing status response keeps its separate current-plan read path."""
     settings = replace(_settings(tmp_path), models=())
     registry = Mock(statuses=Mock(return_value=[]))
-    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=1, stdout=""))
-
+    runner = Mock(return_value=_completed(1, ""))
     with patch("roost.plan_progress.PlanProgressReader.history") as history:
         with _route_client(settings, registry, runner) as client:
             response = client.get("/v1/status")
-
     assert response.status_code == 200
     history.assert_not_called()
 
@@ -725,11 +721,9 @@ def test_history_route_with_approvals_disabled_returns_empty_page(tmp_path: Path
     settings = replace(_settings(tmp_path), models=(), approvals=False)
     registry = Mock(statuses=Mock(return_value=[]))
     runner = Mock()
-
     with patch("roost.plan_progress.PlanProgressReader.history") as history:
         with _route_client(settings, registry, runner) as client:
             response = client.get("/v1/status/history")
-
     assert response.status_code == 200
     assert response.json() == {"orders": [], "next_before": None, "more": False}
     history.assert_not_called()
@@ -741,10 +735,8 @@ def test_history_route_validates_query_parameters(tmp_path: Path, query: str) ->
     settings = replace(_settings(tmp_path), models=())
     registry = Mock(statuses=Mock(return_value=[]))
     runner = Mock()
-
     with _route_client(settings, registry, runner) as client:
         response = client.get(f"/v1/status/history?{query}")
-
     assert response.status_code == 422
 
 
@@ -757,11 +749,9 @@ def test_history_route_maps_reader_errors(tmp_path: Path, error: Exception, stat
     settings = replace(_settings(tmp_path), models=())
     registry = Mock(statuses=Mock(return_value=[]))
     runner = Mock()
-
     with patch("roost.plan_progress.PlanProgressReader.history", side_effect=error):
         with _route_client(settings, registry, runner) as client:
             response = client.get("/v1/status/history")
-
     assert response.status_code == status_code
     assert response.json() == {"detail": detail}
 
@@ -780,10 +770,9 @@ def test_status_reuses_reader_and_reads_clock_once_per_request(tmp_path: Path) -
     _write_status_order(settings, progress=progress)
     historical_ids = _write_status_history(settings, (60, 120, 180, 240, 300))
     registry = Mock(statuses=Mock(return_value=[]))
-    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=""))
+    runner = Mock(return_value=_completed(0, ""))
     clock = Mock(side_effect=[1000.0, 1001.0])
     read_file = Mock(wraps=_read_file)
-
     with patch("roost.plan_progress._read_file", new=read_file):
         with _route_client(settings, registry, runner, clock=clock) as client:
             first = client.get("/v1/status")
@@ -793,7 +782,6 @@ def test_status_reuses_reader_and_reads_clock_once_per_request(tmp_path: Path) -
             second_reads = [
                 item.args[0].name for item in read_file.call_args_list if item.args[0].suffix == ".progress"
             ]
-
     assert first.status_code == 200
     assert second.status_code == 200
     assert first.json()["request_time"] == 1000
@@ -823,11 +811,9 @@ def test_history_route_does_not_calculate_estimates(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     registry = Mock(statuses=Mock(return_value=[]))
-
     with patch("roost.plan_progress.PlanProgressReader._read_estimated_seconds") as estimate:
         with _route_client(settings, registry, Mock()) as client:
             response = client.get("/v1/status/history")
-
     assert response.status_code == 200
     order = response.json()["orders"][0]
     assert "expected_end" not in order
@@ -848,11 +834,9 @@ def test_status_with_insufficient_estimates_keeps_legacy_shape(tmp_path: Path) -
     _write_status_order(settings, progress=progress)
     _write_status_history(settings, (60, 120, 180, 240))
     registry = Mock(statuses=Mock(return_value=[]))
-    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=""))
-
+    runner = Mock(return_value=_completed(0, ""))
     with _route_client(settings, registry, runner, clock=lambda: 1000.0) as client:
         response = client.get("/v1/status")
-
     assert response.status_code == 200
     order = response.json()["plan_progress"]["order"]
     assert "expected_end" not in order
@@ -860,7 +844,7 @@ def test_status_with_insufficient_estimates_keeps_legacy_shape(tmp_path: Path) -
 
 
 _DETECTED_URL = "http://127.0.0.1:8090"
-_INACTIVE_RESULT = subprocess.CompletedProcess(args=[], returncode=1, stdout="")
+_INACTIVE_RESULT = _completed(1, "")
 
 
 def _detected(model_id=None, program="Basalt", name="model", url=_DETECTED_URL, loaded=True):
@@ -966,7 +950,7 @@ def test_status_route_keeps_current_mode_when_detected_model_is_not_used(tmp_pat
     )
     error = KeyError("offline") if case == "key-error" else OSError("offline")
     discover = Mock(side_effect=error) if case in ("error", "key-error") else Mock(return_value=(detected,))
-    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout="active\n"))
+    runner = Mock(return_value=_completed(0, "active\n"))
     with patch("roost.status.used_detected_model", wraps=used_detected_model) as used:
         response = _get_detected_status(settings, discover, runner=runner)
     assert response.status_code == 200

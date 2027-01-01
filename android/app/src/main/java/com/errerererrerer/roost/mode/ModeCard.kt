@@ -209,6 +209,7 @@ private fun modeErrorText(error: ModeError): Int = when (error) {
     ModeError.OFFLINE -> R.string.mode_error_offline
     ModeError.BUSY -> R.string.mode_error_busy
     ModeError.BOTS_BUSY -> R.string.mode_error_bots_busy
+    ModeError.ORDER_RUNNING -> R.string.mode_error_order_running
     ModeError.BOT_SETTINGS_NOT_SUPPORTED -> R.string.mode_error_bot_settings_not_supported
     ModeError.CONTEXT_TOO_SMALL -> R.string.mode_error_context_too_small
     ModeError.UNLOAD_FAILED -> R.string.mode_error_unload_failed

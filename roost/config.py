@@ -1,6 +1,7 @@
 """Validated TOML configuration for the roost server."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 import re
 import tomllib
@@ -27,6 +28,16 @@ class ModelConfig:
     running_bots: tuple[str, ...] = ()
     stopped_bots: tuple[str, ...] = ()
     model: str | None = None
+
+
+@dataclass(frozen=True)
+class RepoConfig:
+    """Validated configuration for one Git repository."""
+
+    name: str
+    path: str
+    git: tuple[str, ...] = ("git",)
+    since: datetime | None = None
 
 
 DEFAULT_BOTS: tuple[BotConfig, ...] = tuple(
@@ -63,6 +74,7 @@ class Settings(_SettingsBase):
     model_url: str = ""
     bot_home: str = ""
     photos: bool = False
+    repos: tuple[RepoConfig, ...] = ()
 
 
 _FIELD_NAMES = ("host", "port", "bots_dir", "state_dir")
@@ -178,6 +190,53 @@ def _validate_models(raw_models: object, bots: tuple[BotConfig, ...]) -> tuple[M
     return tuple(configs)
 
 
+_REPO_FIELDS = frozenset(("name", "path", "git", "since"))
+_REPO_NAME_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}", flags=re.ASCII)
+_REPOS_ERROR = "Invalid repos configuration"
+
+
+def _validate_repos(raw_repos: object) -> tuple[RepoConfig, ...]:
+    """Validate the repository table array and build immutable configurations."""
+    if not isinstance(raw_repos, list) or len(raw_repos) > 10:
+        raise ValueError(_REPOS_ERROR)
+
+    configs: list[RepoConfig] = []
+    names: set[str] = set()
+    for item in raw_repos:
+        if not isinstance(item, dict) or not {"name", "path"}.issubset(item):
+            raise ValueError(_REPOS_ERROR)
+        if set(item) - _REPO_FIELDS:
+            raise ValueError(_REPOS_ERROR)
+        name = item["name"]
+        path = item["path"]
+        if not isinstance(name, str) or _REPO_NAME_PATTERN.fullmatch(name) is None or name.strip(".") == "":
+            raise ValueError(_REPOS_ERROR)
+        if not isinstance(path, str) or not path or "\x00" in path or not Path(path).is_absolute():
+            raise ValueError(_REPOS_ERROR)
+        if name in names:
+            raise ValueError(_REPOS_ERROR)
+        names.add(name)
+        git = item.get("git", ["git"])
+        if (
+            not isinstance(git, list)
+            or not git
+            or any(not isinstance(part, str) or not part or "\x00" in part for part in git)
+        ):
+            raise ValueError(_REPOS_ERROR)
+        since = item.get("since")
+        if "since" in item and (not isinstance(since, datetime) or since.tzinfo is None or since.utcoffset() is None):
+            raise ValueError(_REPOS_ERROR)
+        configs.append(
+            RepoConfig(
+                name=name,
+                path=path,
+                git=tuple(cast(list[str], git)),
+                since=cast(datetime | None, since),
+            )
+        )
+    return tuple(configs)
+
+
 def _read_toml(path: Path) -> dict[str, object]:
     """Read a TOML document and normalize file and parsing errors."""
     try:
@@ -243,6 +302,7 @@ def _settings_from_data(data: dict[str, object]) -> Settings:
 
     bots = _validate_bots(data["bots"]) if "bots" in data else DEFAULT_BOTS
     models = _validate_models(data["models"], bots) if "models" in data else ()
+    repos = _validate_repos(data["repos"]) if "repos" in data else ()
     if any(bot.port == port for bot in bots):
         raise ValueError("Server port must differ from every bot port")
 
@@ -267,6 +327,7 @@ def _settings_from_data(data: dict[str, object]) -> Settings:
         model_url=model_url,
         bot_home=bot_home,
         photos=cast(bool, data.get("photos", False)),
+        repos=repos,
     )
 
 

@@ -11,7 +11,8 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query
 
 from .bot_paths import bot_database
-from .config import DEFAULT_BOTS
+from .commits import mentioned_commit
+from .config import DEFAULT_BOTS, RepoConfig
 from .response_summary import ResponseStatsReader, _ERRORS, _has_stats
 
 APP_NOTE_MARKER = "[roost]"
@@ -211,8 +212,8 @@ def read_notice_messages(
         return None
 
 
-def _message_result(message: BotMessage) -> dict[str, object]:
-    """Serialize one public message without adding stats to other authors."""
+def _message_result(message: BotMessage, repos: Collection[RepoConfig]) -> dict[str, object]:
+    """Serialize one message, with stats only for bots and a commit only for scripts."""
     result: dict[str, object] = {
         "id": message.message_id,
         "author": message.author,
@@ -221,6 +222,9 @@ def _message_result(message: BotMessage) -> dict[str, object]:
     }
     if message.author == "bot" and _has_stats(message.stats):
         result["stats"] = message.stats
+    commit = mentioned_commit(message.text, message.time, repos) if message.author == "script" else None
+    if commit is not None:
+        result["commit"] = commit
     return result
 
 
@@ -229,6 +233,7 @@ def create_router(
     style: NoteStyle,
     bots: Collection[str] = tuple(bot.name for bot in DEFAULT_BOTS),
     response_stats: ResponseStatsReader | None = None,
+    repos: Collection[RepoConfig] = (),
 ) -> APIRouter:
     """Create the signed Telegram message endpoint."""
     allowed_bots = frozenset(bots)
@@ -249,7 +254,7 @@ def create_router(
         if response_stats is not None:
             page = replace(page, messages=_attach_stats(bot, page.messages, response_stats))
         return {
-            "messages": [_message_result(message) for message in page.messages],
+            "messages": [_message_result(message, repos) for message in page.messages],
             "last_id": page.last_id,
             "more": page.more,
         }

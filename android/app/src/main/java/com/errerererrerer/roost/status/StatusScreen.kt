@@ -31,6 +31,7 @@ fun StatusScreen(
     viewModel: StatusViewModel,
     onPairAgain: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenCommits: () -> Unit,
     modeCard: @Composable (currentMode: String, models: List<ModelInfo>, readOnly: Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -79,6 +80,14 @@ fun StatusScreen(
                 SecondaryButton(
                     text = stringResource(R.string.plan_history_open),
                     onClick = onOpenHistory
+                )
+            }
+        }
+        if (status != null) {
+            item {
+                SecondaryButton(
+                    text = stringResource(R.string.commits_title),
+                    onClick = onOpenCommits
                 )
             }
         }

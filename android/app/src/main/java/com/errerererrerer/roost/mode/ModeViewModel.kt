@@ -31,6 +31,7 @@ enum class ModeError {
     OFFLINE,
     BUSY,
     BOTS_BUSY,
+    ORDER_RUNNING,
     BOT_SETTINGS_NOT_SUPPORTED,
     CONTEXT_TOO_SMALL,
     UNLOAD_FAILED,
@@ -51,6 +52,7 @@ enum class ModeRestore {
 fun modeFailure(detail: String?, reason: String?): ModeState.Failed {
     val error = when (detail) {
         "bots busy" -> ModeError.BOTS_BUSY
+        "order running" -> ModeError.ORDER_RUNNING
         "bot settings not supported" -> ModeError.BOT_SETTINGS_NOT_SUPPORTED
         "context too small" -> ModeError.CONTEXT_TOO_SMALL
         "unload failed" -> ModeError.UNLOAD_FAILED
