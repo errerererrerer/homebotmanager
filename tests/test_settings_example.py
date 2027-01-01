@@ -5,6 +5,8 @@ from pathlib import Path
 import re
 import tomllib
 
+import pytest
+
 from roost.config import BotConfig, ModelConfig, Settings, load_settings
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -102,6 +104,28 @@ REQUIRED_SNIPPETS = (
     "~/.android/debug.keystore",
     "LICENSE.md",
 )
+CONFIGURATION_SNIPPETS = {
+    "python -m roost serve",
+    "[[bots]]",
+    "[[models]]",
+    "approvals",
+}
+PLANNER_SNIPPETS = {
+    "<bots_dir>/bot-planner/queue/<id>.json",
+    "<id>.status",
+    "<bots_dir>/bot-planner/plans/",
+    "planner-dispatch.hold",
+    "decision",
+}
+API_SNIPPETS = {
+    "/docs",
+    "/redoc",
+    "/openapi.json",
+}
+SECURITY_SNIPPETS = {
+    "X-Roost-Signature",
+    "X-Roost-Nonce",
+}
 QUICK_START_COMMANDS = (
     "git clone https://github.com/errerererrerer/roost.git",
     "cd roost",
@@ -110,6 +134,13 @@ QUICK_START_COMMANDS = (
     "adb install -r android/app/build/outputs/apk/debug/app-debug.apk",
     ".venv/bin/python -m roost pair --config ~/.config/roost/roost.toml",
 )
+SCREENSHOT_SOURCES = (
+    "docs/screenshots/status.png",
+    "docs/screenshots/chat.png",
+    "docs/screenshots/usage.png",
+    "docs/screenshots/settings-dark.png",
+)
+APK_RELEASE_URL = "https://github.com/errerererrerer/roost/releases"
 NESTED_SETTING_SNIPPETS = (
     "`[[bots]].name`",
     "`[[bots]].port`",
@@ -123,13 +154,34 @@ NESTED_SETTING_SNIPPETS = (
 )
 
 
-def _read_documents() -> list[str]:
-    """Read the English README and the Polish README when it exists."""
-    documents = [(ROOT / "README.md").read_text(encoding="utf-8")]
+def _readme_paths() -> list[Path]:
+    """Return existing README paths, including the optional Polish version."""
+    paths = [ROOT / "README.md"]
     polish_path = ROOT / "README.pl.md"
     if polish_path.exists():
-        documents.append(polish_path.read_text(encoding="utf-8"))
-    return documents
+        paths.append(polish_path)
+    return paths
+
+
+def _read_documents() -> list[str]:
+    """Read the English README and the Polish README when it exists."""
+    return [path.read_text(encoding="utf-8") for path in _readme_paths()]
+
+
+def _read_doc(name: str) -> str:
+    """Read one English document from docs/."""
+    return (ROOT / "docs" / name).read_text(encoding="utf-8")
+
+
+def _relative_links(text: str) -> list[str]:
+    """Return relative Markdown links and HTML image sources, excluding external links and anchors."""
+    links = re.findall(r"\[[^\]]*\]\(([^)]+)\)", text)
+    links.extend(re.findall(r"<img\b[^>]*?\bsrc\s*=\s*['\"]([^'\"]+)['\"]", text, flags=re.IGNORECASE))
+    return [
+        link
+        for link in links
+        if not re.match(r"^[a-z][a-z0-9+.-]*:", link, flags=re.IGNORECASE) and not link.startswith(("#", "//"))
+    ]
 
 
 def _heading_levels(text: str) -> list[int]:
@@ -230,29 +282,46 @@ def test_readme_code_blocks_match() -> None:
 
 
 def test_readme_example_matches_settings_example() -> None:
-    """Both READMEs contain exactly one copy of the loadable example configuration."""
+    """The configuration document has one example and both READMEs have none."""
     expected = f"```toml\n{EXPECTED_EXAMPLE}```"
+    configuration = _read_doc("CONFIGURATION.md")
 
+    assert _code_blocks(configuration).count(expected) == 1
     for text in _read_documents():
-        assert _code_blocks(text).count(expected) == 1
+        assert _code_blocks(text).count(expected) == 0
 
 
-def test_readme_endpoints_match_and_are_complete() -> None:
-    """Every available README lists exactly the twelve public HTTP endpoints."""
-    for text in _read_documents():
-        assert _endpoint_paths(text) == sorted(EXPECTED_ENDPOINTS)
+def test_api_endpoints_are_complete() -> None:
+    """The API document lists exactly the twelve public HTTP endpoints."""
+    assert _endpoint_paths(_read_doc("API.md")) == sorted(EXPECTED_ENDPOINTS)
 
 
 def test_readme_required_content() -> None:
-    """Both READMEs document commands, network access and signing headers."""
-    for text in _read_documents():
-        for snippet in REQUIRED_SNIPPETS:
-            assert snippet in text
+    """Required snippets are checked in their destination README or document."""
+    configuration = _read_doc("CONFIGURATION.md")
+    planner = _read_doc("PLANNER.md")
+    api = _read_doc("API.md")
+    security_details = _read_doc("SECURITY_DETAILS.md")
+    readmes = _read_documents()
+
+    for snippet in REQUIRED_SNIPPETS:
+        if snippet in CONFIGURATION_SNIPPETS:
+            assert snippet in configuration
+        elif snippet in PLANNER_SNIPPETS:
+            assert snippet in planner
+        elif snippet in API_SNIPPETS:
+            assert snippet in api
+        elif snippet in SECURITY_SNIPPETS:
+            assert snippet in security_details
+        else:
+            for text in readmes:
+                assert snippet in text
 
 
 def test_readme_config_path_is_explicit_and_safe() -> None:
-    """Both READMEs require --config and never use the obsolete tmp path."""
-    for text in _read_documents():
+    """Configuration documents and READMEs require --config and safe paths."""
+    documents = [*_read_documents(), _read_doc("CONFIGURATION.md")]
+    for text in documents:
         assert "~/.config/roost/roost.toml" in text
         assert "--config" in text
         assert "/tmp/roost.toml" not in text
@@ -266,13 +335,92 @@ def test_readme_quick_start_order() -> None:
         assert positions == sorted(positions)
 
 
+def test_readme_line_limit() -> None:
+    """The English README stays within the planned line limit."""
+    assert len((ROOT / "README.md").read_text(encoding="utf-8").splitlines()) <= 120
+
+
+def _assert_readme_screenshots(path: Path) -> None:
+    """Check one README's ordered screenshot row and requirements heading."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    screenshot_lines = [line for line in lines if all(source in line for source in SCREENSHOT_SOURCES)]
+    assert len(screenshot_lines) == 1
+    screenshot_line = screenshot_lines[0]
+    assert re.findall(r'<img src="([^"]+)"', screenshot_line) == list(SCREENSHOT_SOURCES)
+    assert screenshot_line.count('width="200"') == 4
+    screenshot_index = lines.index(screenshot_line)
+    assert screenshot_index + 2 < len(lines)
+    assert lines[screenshot_index + 1] == ""
+    expected_heading = "## Prerequisites" if path.name == "README.md" else "## Wymagania"
+    assert lines[screenshot_index + 2] == expected_heading
+
+
+def test_readme_screenshots() -> None:
+    """Each README has one ordered four-image row before the requirements heading."""
+    for path in _readme_paths():
+        _assert_readme_screenshots(path)
+
+
+def test_readme_screenshots_rejects_quick_start_heading(tmp_path: Path) -> None:
+    """A Quick start heading in place of requirements is rejected."""
+    path = tmp_path / "README.md"
+    original = (ROOT / "README.md").read_text(encoding="utf-8")
+    modified = original.replace("## Prerequisites", "## Quick start", 1)
+    assert modified != original
+    path.write_text(modified, encoding="utf-8")
+
+    with pytest.raises(AssertionError):
+        _assert_readme_screenshots(path)
+
+
+def test_readme_apk_release_paragraphs() -> None:
+    """Each README starts the app section with a ready APK release paragraph."""
+    for path in _readme_paths():
+        text = path.read_text(encoding="utf-8")
+        assert APK_RELEASE_URL in text
+        release_index = text.index(APK_RELEASE_URL)
+        section_start = text.rfind("\n## ", 0, release_index) + 1
+        section = text[section_start:]
+        heading, first_paragraph, _ = section.split("\n\n", 2)
+        assert heading.startswith("## ")
+        assert "APK" in first_paragraph
+        assert APK_RELEASE_URL in first_paragraph
+        assert text.count(first_paragraph) == 1
+
+
 def test_readme_documents_every_settings_field() -> None:
-    """Both READMEs name every top-level and nested TOML setting."""
-    for text in _read_documents():
-        for field in fields(Settings):
-            assert f"`{field.name}`" in text
-        for snippet in NESTED_SETTING_SNIPPETS:
-            assert snippet in text
+    """The configuration document names every top-level and nested TOML setting."""
+    configuration = _read_doc("CONFIGURATION.md")
+    for field in fields(Settings):
+        assert f"`{field.name}`" in configuration
+    for snippet in NESTED_SETTING_SNIPPETS:
+        assert snippet in configuration
+
+
+def test_relative_links_include_html_image_sources() -> None:
+    """Relative HTML image sources are checked like Markdown links."""
+    text = (
+        "[Guide](docs/GUIDE.md) "
+        '<img src="docs/screenshots/status.png" alt="Status"> '
+        '<img src="https://example.com/external.png" alt="External"> '
+        "[Anchor](#section)"
+    )
+
+    assert _relative_links(text) == ["docs/GUIDE.md", "docs/screenshots/status.png"]
+
+
+def test_relative_documentation_links_exist() -> None:
+    """Every relative Markdown link in READMEs and docs points to a file."""
+    polish_path = ROOT / "README.pl.md"
+    paths = [*_readme_paths(), *sorted((ROOT / "docs").glob("*.md"))]
+
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        for link in _relative_links(text):
+            if link == "README.pl.md" and not polish_path.exists():
+                continue
+            target = (path.parent / link).resolve()
+            assert target.is_file(), f"{path.relative_to(ROOT)}: {link}"
 
 
 def test_security_license_and_project_metadata() -> None:

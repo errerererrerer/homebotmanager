@@ -11,7 +11,7 @@ import pytest
 
 from roost.bots import BotStatus
 from roost.config import BotConfig, ModelConfig, Settings
-from roost.doctor import check_settings
+from roost.doctor import _tailscale_line, check_settings
 from roost.__main__ import main
 
 
@@ -46,11 +46,14 @@ def _completed(stdout: str, returncode: int = 0) -> subprocess.CompletedProcess[
     return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout)
 
 
-def _tailscale_result(dns_name: str = "pc.example.ts.net.", returncode: int = 0) -> subprocess.CompletedProcess[str]:
-    """Build one successful tailscale JSON result."""
-    return subprocess.CompletedProcess(
-        args=["tailscale"], returncode=returncode, stdout=json.dumps({"Self": {"DNSName": dns_name}})
-    )
+def _tailscale_result(
+    dns_name: str = "pc.example.ts.net.", returncode: int = 0, backend_state: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Build one tailscale JSON result with an optional backend state."""
+    payload: dict[str, object] = {"Self": {"DNSName": dns_name}}
+    if backend_state is not None:
+        payload["BackendState"] = backend_state
+    return subprocess.CompletedProcess(args=["tailscale"], returncode=returncode, stdout=json.dumps(payload))
 
 
 def test_check_settings_reports_healthy_environment(tmp_path: Path) -> None:
@@ -173,23 +176,89 @@ def test_check_settings_state_directory(tmp_path, case, expected) -> None:
 
 
 @pytest.mark.parametrize(
-    ("result", "failure"),
+    ("result", "failure", "expected"),
     [
-        (None, FileNotFoundError()),
-        (None, subprocess.TimeoutExpired(cmd=["tailscale"], timeout=5.0)),
-        (_completed("", 1), None),
-        (_completed("not json"), None),
-        (_completed("null"), None),
-        (_completed('{"Self": {"DNSName": "pc.example.com"}}'), None),
+        (None, FileNotFoundError(), "WARN Tailscale: not installed; install it, then run sudo tailscale up"),
+        (
+            None,
+            subprocess.TimeoutExpired(cmd=["tailscale"], timeout=5.0),
+            "WARN Tailscale: install and enable Tailscale, then run tailscale status",
+        ),
+        (None, OSError("status failed"), "WARN Tailscale: install and enable Tailscale, then run tailscale status"),
+        (
+            None,
+            subprocess.SubprocessError("status failed"),
+            "WARN Tailscale: install and enable Tailscale, then run tailscale status",
+        ),
+        (_completed("", 1), None, "WARN Tailscale: install and enable Tailscale, then run tailscale status"),
+        (_completed("not json"), None, "WARN Tailscale: install and enable Tailscale, then run tailscale status"),
+        (_completed("null"), None, "WARN Tailscale: install and enable Tailscale, then run tailscale status"),
+        (_completed('{"Self": {}}'), None, "WARN Tailscale: install and enable Tailscale, then run tailscale status"),
+        (
+            _completed('{"Self": "missing"}'),
+            None,
+            "WARN Tailscale: install and enable Tailscale, then run tailscale status",
+        ),
+        (
+            _completed('{"Self": {"DNSName": "pc.example.com"}}'),
+            None,
+            "WARN Tailscale: install and enable Tailscale, then run tailscale status",
+        ),
+        (
+            _tailscale_result(returncode=1, backend_state="Running"),
+            None,
+            "WARN Tailscale: install and enable Tailscale, then run tailscale status",
+        ),
     ],
 )
-def test_check_settings_warns_for_unsuccessful_tailscale(tmp_path, result, failure) -> None:
+def test_check_settings_warns_for_unsuccessful_tailscale(tmp_path, result, failure, expected) -> None:
     """Failed, unavailable and malformed Tailscale responses produce a safe warning."""
     (tmp_path / "bots").mkdir()
     (tmp_path / "state").mkdir()
     runner = Mock(return_value=result, side_effect=failure)
     lines = check_settings(_settings(tmp_path), runner, registry=_registry("running"))
-    assert lines[-1] == "WARN Tailscale: install and enable Tailscale, then run tailscale status"
+    assert lines[-1] == expected
+    assert runner.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("backend_state", "returncode", "expected"),
+    [
+        ("NeedsLogin", 0, "WARN Tailscale: not signed in; run sudo tailscale up"),
+        ("NeedsLogin", 1, "WARN Tailscale: not signed in; run sudo tailscale up"),
+        ("NoState", 0, "WARN Tailscale: not signed in; run sudo tailscale up"),
+        ("NoState", 1, "WARN Tailscale: not signed in; run sudo tailscale up"),
+        ("Stopped", 0, "WARN Tailscale: turned off; run sudo tailscale up"),
+        ("Stopped", 1, "WARN Tailscale: turned off; run sudo tailscale up"),
+    ],
+)
+def test_tailscale_line_recognizes_backend_state(
+    tmp_path: Path, backend_state: str, returncode: int, expected: str
+) -> None:
+    """Recognized states take precedence over exit status and address validation."""
+    runner = Mock(return_value=_tailscale_result(returncode=returncode, backend_state=backend_state))
+
+    line = _tailscale_line(_settings(tmp_path), runner)
+
+    assert line == expected
+    assert runner.call_count == 1
+    runner.assert_called_once_with(
+        ["tailscale", "status", "--json"],
+        stdin=DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=5.0,
+    )
+
+
+def test_tailscale_line_keeps_running_address(tmp_path: Path) -> None:
+    """A running backend with a valid DNS name keeps the address line."""
+    runner = Mock(return_value=_tailscale_result(backend_state="Running"))
+
+    line = _tailscale_line(_settings(tmp_path), runner)
+
+    assert line == "OK Tailscale address: http://pc.example.ts.net:8650"
+    assert runner.call_count == 1
 
 
 @pytest.mark.parametrize(

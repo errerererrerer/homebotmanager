@@ -1,6 +1,11 @@
-"""Pure ASGI middleware for bounding HTTP request bodies."""
+"""Pure ASGI middleware and in-memory request limits."""
 
 import re
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from math import ceil
 
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
@@ -81,3 +86,29 @@ class BodyLimitMiddleware:
                 return await receive()
 
         await self.app(scope, receive_body, send)
+
+
+@dataclass(init=False)
+class RequestLimiter:
+    """Keep accepted request timestamps in independent rolling windows."""
+
+    _limit: int
+    _clock: Callable[[], float]
+    _windows: dict[str, deque[float]] = field(default_factory=dict, init=False)
+
+    def __init__(self, limit: int = 600, clock: Callable[[], float] = time.monotonic) -> None:
+        """Store the per-phone limit and the injectable monotonic clock."""
+        self._limit = limit
+        self._clock = clock
+        self._windows = {}
+
+    def check(self, device_id: str) -> int | None:
+        """Accept a request or return whole seconds until its oldest slot opens."""
+        now = self._clock()
+        window = self._windows.setdefault(device_id, deque())
+        while window and window[0] <= now - 60:
+            window.popleft()
+        if len(window) < self._limit:
+            window.append(now)
+            return None
+        return max(1, ceil(window[0] + 60 - now))

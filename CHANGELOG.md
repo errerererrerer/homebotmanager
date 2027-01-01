@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.19.0] - 2027-01-01
+
+Appearance choice, a safer installer and a shorter README.
+
+### Added
+
+- Settings let you choose the appearance: light, dark or same as the phone
+- The server accepts at most 600 requests per phone in a minute and answers further ones with 429 and Retry-After
+- The installer and the check command tell whether Tailscale is missing, signed out or turned off
+- AMD graphics cards are marked as experimental, because they were not tested on a real card
+- Screenshots in the README and a ready APK attached to the release
+
+### Changed
+
+- The model switch moved from the Status tab to Settings
+- The Status and Approvals tabs have clearer icons
+- The README is shorter, the details are in docs/
+
+### Fixed
+
+- The installer stops with a clear message when python3-venv is missing, also on the second run
+- The installer no longer suggests tailscale commands when Tailscale is not installed
+
 ## [0.18.0] - 2027-01-01
 
 New look and a conversation list.

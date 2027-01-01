@@ -31,7 +31,6 @@ fun StatusScreen(
     viewModel: StatusViewModel,
     onPairAgain: () -> Unit,
     onOpenHistory: () -> Unit,
-    modeCard: @Composable (currentMode: String, models: List<ModelInfo>) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -86,22 +85,6 @@ fun StatusScreen(
             item { CircularProgressIndicator() }
         }
         if (status != null) {
-            if (status.models.isNotEmpty()) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionTitle(text = stringResource(R.string.mode_title))
-                        RoostCard {
-                            if (status.mode == "mixed") {
-                                Text(
-                                    text = stringResource(R.string.model_mixed),
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                            }
-                            modeCard(status.mode, status.models)
-                        }
-                    }
-                }
-            }
             if (status.bots.isNotEmpty()) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

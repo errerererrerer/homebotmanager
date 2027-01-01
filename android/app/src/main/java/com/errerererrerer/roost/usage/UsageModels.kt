@@ -72,7 +72,8 @@ data class GpuUsage(
     @SerialName("memory_total_mb") val memoryTotalMb: Double?,
     val watts: Double?,
     @SerialName("limit_watts") val limitWatts: Double?,
-    @SerialName("temperature_c") val temperatureC: Double?
+    @SerialName("temperature_c") val temperatureC: Double?,
+    val experimental: Boolean = false
 ) {
     fun hasData(): Boolean =
         percent != null || memoryUsedMb != null || memoryTotalMb != null ||

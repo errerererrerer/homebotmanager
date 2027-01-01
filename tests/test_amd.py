@@ -44,6 +44,7 @@ def _full_card(name: str = "AMD Test") -> dict[str, object]:
         "watts": 250.5,
         "limit_watts": 450.0,
         "temperature_c": 72.0,
+        "experimental": True,
     }
 
 
@@ -152,7 +153,7 @@ def test_card_without_measurements_remains_on_list(tmp_path: Path) -> None:
     """A card with only identity data is still returned with null measurements."""
     device = _amd_device(tmp_path)
     (device / "product_name").write_text("Empty GPU", encoding="utf-8")
-    expected = empty_card() | {"name": "Empty GPU"}
+    expected = empty_card() | {"name": "Empty GPU", "experimental": True}
 
     assert read_amd_cards(tmp_path, tmp_path / "missing.ids") == [expected]
 
@@ -166,8 +167,8 @@ def test_read_amd_cards_sorts_numbers_and_filters_other_entries(tmp_path: Path) 
     _amd_device(tmp_path, "card1-DP-1")
     _amd_device(tmp_path, "card0", vendor="0x8086")
     expected = [
-        empty_card() | {"name": "Card two"},
-        empty_card() | {"name": "Card ten"},
+        empty_card() | {"name": "Card two", "experimental": True},
+        empty_card() | {"name": "Card ten", "experimental": True},
     ]
 
     assert read_amd_cards(tmp_path, tmp_path / "missing.ids") == expected
@@ -178,7 +179,7 @@ def test_read_amd_cards_keeps_duplicate_cards(tmp_path: Path) -> None:
     for name in ("card2", "card10"):
         device = _amd_device(tmp_path, name)
         (device / "product_name").write_text("Same GPU", encoding="utf-8")
-    expected = empty_card() | {"name": "Same GPU"}
+    expected = empty_card() | {"name": "Same GPU", "experimental": True}
 
     assert read_amd_cards(tmp_path, tmp_path / "missing.ids") == [expected, expected]
 

@@ -98,6 +98,7 @@ def _first_hwmon(device: Path) -> Path | None:
 def _read_card(device: Path, ids_file: Path) -> dict[str, object]:
     """Read one AMD card while keeping each failed field independent."""
     card = empty_card()
+    card["experimental"] = True
     card["name"] = _card_name(device, ids_file)
     card["percent"] = _read_number(device / "gpu_busy_percent")
     card["memory_used_mb"] = _scaled_number(device / "mem_info_vram_used", _MIB)

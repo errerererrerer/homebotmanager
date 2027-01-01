@@ -48,6 +48,8 @@ import com.errerererrerer.roost.status.StatusScreen
 import com.errerererrerer.roost.status.StatusState
 import com.errerererrerer.roost.status.StatusViewModel
 import com.errerererrerer.roost.status.statusInterval
+import com.errerererrerer.roost.theme.AppearanceManager
+import com.errerererrerer.roost.theme.AppearanceOption
 import com.errerererrerer.roost.usage.UsageScreen
 import com.errerererrerer.roost.usage.UsageViewModel
 
@@ -56,6 +58,8 @@ fun HomeScreen(
     pairing: Pairing,
     languageManager: LanguageManager,
     onLanguageChange: (LanguageOption) -> Unit,
+    appearanceManager: AppearanceManager,
+    onAppearanceChange: (AppearanceOption) -> Unit,
     container: AppContainer,
     activity: FragmentActivity,
     onUnpair: () -> Unit,
@@ -81,11 +85,7 @@ fun HomeScreen(
     val bot = selectBot(bots, selectedBot.value, requestedBot)
     val showNewConversationDialog = rememberSaveable { mutableStateOf(false) }
     val onRequestHandled = { container.noticeTarget.value = null }
-    val watchUnread = shouldWatchStatus(
-        tab = HomeTab.CHAT,
-        statusLoaded = statusState.status != null,
-        settingsOpen = showSettings.value || showHistory.value
-    )
+    val watchUnread = shouldWatchUnread(showSettings.value, showHistory.value)
     // The activity ViewModelStore keeps one model for each device and bot key.
     val summaries = bots.map { entry ->
         key(entry.name) {
@@ -163,13 +163,14 @@ fun HomeScreen(
     val watchStatus = shouldWatchStatus(
         tab = displayedTab,
         statusLoaded = statusState.status != null,
-        settingsOpen = showSettings.value || showHistory.value
+        settingsOpen = showSettings.value,
+        historyOpen = showHistory.value
     )
     val watchUsage = shouldWatchUsage(
         tab = selectedTab.value,
         settingsOpen = showSettings.value || showHistory.value
     )
-    val currentStatusInterval = statusInterval(displayedTab)
+    val currentStatusInterval = statusInterval(if (showSettings.value) HomeTab.STATUS else displayedTab)
 
     LaunchedEffect(lifecycleOwner, statusViewModel, watchStatus, currentStatusInterval) {
         if (watchStatus) {
@@ -192,6 +193,8 @@ fun HomeScreen(
         pairing = pairing,
         languageManager = languageManager,
         onLanguageChange = onLanguageChange,
+        appearanceManager = appearanceManager,
+        onAppearanceChange = onAppearanceChange,
         container = container,
         activity = activity,
         statusViewModel = statusViewModel,
@@ -236,6 +239,8 @@ private fun HomeContent(
     pairing: Pairing,
     languageManager: LanguageManager,
     onLanguageChange: (LanguageOption) -> Unit,
+    appearanceManager: AppearanceManager,
+    onAppearanceChange: (AppearanceOption) -> Unit,
     container: AppContainer,
     activity: FragmentActivity,
     statusViewModel: StatusViewModel,
@@ -275,7 +280,25 @@ private fun HomeContent(
                 pairing = pairing,
                 languageManager = languageManager,
                 onLanguageChange = onLanguageChange,
+                appearanceManager = appearanceManager,
+                onAppearanceChange = onAppearanceChange,
                 noticeStore = container.noticeStore,
+                statusState = statusState,
+                modeCard = { currentMode, models ->
+                    ModeCard(
+                        state = modeState,
+                        currentMode = currentMode,
+                        models = models,
+                        targetMode = requestedMode.value,
+                        onSwitch = { mode ->
+                            requestedMode.value = mode
+                            showModeDialog.value = true
+                        },
+                        onDismiss = modeViewModel::dismiss,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                modeDialogOpen = showModeDialog.value,
                 onBack = { showSettings.value = false },
                 onUnpair = onUnpair,
                 modifier = Modifier.weight(1f)
@@ -314,20 +337,6 @@ private fun HomeContent(
                 viewModel = statusViewModel,
                 onPairAgain = onUnpair,
                 onOpenHistory = { showHistory.value = true },
-                modeCard = { currentMode, models ->
-                    ModeCard(
-                        state = modeState,
-                        currentMode = currentMode,
-                        models = models,
-                        targetMode = requestedMode.value,
-                        onSwitch = { mode ->
-                            requestedMode.value = mode
-                            showModeDialog.value = true
-                        },
-                        onDismiss = modeViewModel::dismiss,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                },
                 modifier = Modifier.weight(1f)
             )
         } else if (!showSettings.value && !showHistory.value && displayedTab == HomeTab.CHAT) {

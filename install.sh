@@ -17,7 +17,9 @@ command -v python3 >/dev/null || fail "Python 3.12 or newer is required"
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' || fail "Python 3.12 or newer is required"
 
 echo "Installing the server..."
-[ -x .venv/bin/python ] || python3 -m venv .venv
+if ! .venv/bin/python -m pip --version >/dev/null 2>&1; then
+    python3 -m venv --clear .venv || fail "Python could not create .venv. On Debian or Ubuntu run: sudo apt install python3-venv, then run ./install.sh again."
+fi
 .venv/bin/python -m pip install --quiet --disable-pip-version-check --upgrade .
 
 if [ ! -f "$config" ]; then
@@ -36,7 +38,11 @@ systemctl --user restart roost
 
 port=$(sed -n 's/^port = \([0-9]*\)$/\1/p' "$config" | head -n 1)
 serve="tailscale serve --bg --tcp $port tcp://127.0.0.1:$port"
-if ! $serve >/dev/null 2>&1; then
+if ! command -v tailscale >/dev/null; then
+    echo "Tailscale is not installed. Install it and sign in, then run ./install.sh again."
+elif ! tailscale status >/dev/null 2>&1; then
+    echo "Tailscale is not signed in or is turned off. Run: sudo tailscale up, then run ./install.sh again."
+elif ! $serve >/dev/null 2>&1; then
     echo "Tailscale was not set up. Run this yourself: sudo $serve"
 fi
 

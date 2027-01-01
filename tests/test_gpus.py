@@ -27,7 +27,8 @@ def test_read_gpu_parses_first_row_and_null_numbers() -> None:
         return_value=_gpu_result('"NVIDIA, Test", 95, 1024, 24564, 250.5, 450, 72\nOther GPU, 1, 2, 3, 4, 5, 6\n')
     )
 
-    assert read_gpu(runner) == {
+    gpu = read_gpu(runner)
+    assert gpu == {
         "name": "NVIDIA, Test",
         "percent": 95.0,
         "memory_used_mb": 1024.0,
@@ -36,6 +37,8 @@ def test_read_gpu_parses_first_row_and_null_numbers() -> None:
         "limit_watts": 450.0,
         "temperature_c": 72.0,
     }
+    assert gpu is not None
+    assert "experimental" not in gpu
     assert runner.call_args.args == (_GPU_COMMAND,)
     devnull = subprocess.DEVNULL
     assert runner.call_args.kwargs == {"stdin": devnull, "capture_output": True, "text": True, "timeout": 5.0}
@@ -207,7 +210,7 @@ def _add_amd_card(drm_dir: Path) -> dict[str, object]:
     card = _drm_card(drm_dir, "card0", "0x1002")
     (card / "device" / "product_name").write_text("AMD Test", encoding="utf-8")
     (card / "device" / "gpu_busy_percent").write_text("73", encoding="utf-8")
-    return empty_card() | {"name": "AMD Test", "percent": 73.0}
+    return empty_card() | {"name": "AMD Test", "percent": 73.0, "experimental": True}
 
 
 def _nvidia_card() -> dict[str, object]:
@@ -232,6 +235,10 @@ def test_read_gpus_appends_amd_cards_after_nvidia(tmp_path: Path) -> None:
     readings = read_gpus(Mock(return_value=_gpu_result(row)), tmp_path)
 
     assert readings == GpuReadings(first_nvidia=nvidia_card, cards=[nvidia_card, amd_card])
+    assert readings.cards[1]["experimental"] is True
+    assert "experimental" not in readings.cards[0]
+    assert readings.first_nvidia is not None
+    assert "experimental" not in readings.first_nvidia
 
 
 def test_read_gpus_missing_nvidia_program_keeps_amd_cards(tmp_path: Path) -> None:

@@ -25,7 +25,7 @@ from .config import Settings
 from .decisions import create_decision_router
 from .delivery import BotFiles
 from .files import PhoneFiles, create_router as create_files_router
-from .limits import BodyLimitMiddleware
+from .limits import BodyLimitMiddleware, RequestLimiter
 from .jobs import JobManager
 from .mode import ModeSwitcher, create_router as create_mode_router
 from .messages import NoteStyle, create_router as create_messages_router
@@ -34,7 +34,7 @@ from .pairing import register_phone
 from .relay import TelegramRelay, conversation_note, relayed_ask
 from .response_collector import ResponseCollector
 from .response_summary import ResponseStatsReader, ResponseSummary
-from .security import AuthenticationError, verify_request
+from .security import DEVICE_HEADER, AuthenticationError, verify_request
 from .status import create_router as create_status_router
 from .store import Phone
 from .telegram import TelegramSender
@@ -66,15 +66,28 @@ def _is_pair_request(scope: Scope) -> bool:
 class AuthenticationMiddleware:
     """Authenticate HTTP requests after the outer body-limit middleware."""
 
-    def __init__(self, app: ASGIApp, settings: Settings) -> None:
-        """Store the downstream app and validated server settings."""
+    def __init__(self, app: ASGIApp, settings: Settings, request_limit: int = 600) -> None:
+        """Store settings and create one limiter for this application lifetime."""
         self._app = app
         self.settings = settings
+        self._limiter = RequestLimiter(limit=request_limit)
+        self._warned: set[str] = set()
 
     @property
     def app(self) -> ASGIApp:
         """Return the downstream ASGI application."""
         return self._app
+
+    def _check_rate_limit(self, device_id: str) -> int | None:
+        """Return a retry delay and log only the first denial in each series."""
+        retry_after = self._limiter.check(device_id)
+        if retry_after is None:
+            self._warned.discard(device_id)
+            return None
+        if device_id not in self._warned:
+            LOGGER.warning("Request rate limit exceeded")
+            self._warned.add(device_id)
+        return retry_after
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Verify signatures and replay the already-limited request body."""
@@ -108,6 +121,18 @@ class AuthenticationMiddleware:
             await response(scope, receive, send)
             return
 
+        device_id = request.headers.get(DEVICE_HEADER)
+        if device_id is not None:
+            retry_after = self._check_rate_limit(device_id)
+            if retry_after is not None:
+                response = JSONResponse(
+                    {"detail": "too many requests"},
+                    status_code=429,
+                    headers={"Retry-After": str(retry_after)},
+                )
+                await response(scope, receive, send)
+                return
+
         pending = deque(messages)
 
         async def receive_body() -> Message:
@@ -119,7 +144,7 @@ class AuthenticationMiddleware:
         await self.app(scope, receive_body, send)
 
 
-def create_app(settings: Settings) -> FastAPI:
+def create_app(settings: Settings, request_limit: int = 600) -> FastAPI:
     """Create an application with documentation endpoints disabled."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
@@ -214,7 +239,7 @@ def create_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=500, detail="internal error") from exc
         return {"device_id": phone.device_id}
 
-    app.add_middleware(AuthenticationMiddleware, settings=settings)
+    app.add_middleware(AuthenticationMiddleware, settings=settings, request_limit=request_limit)
     app.add_middleware(BodyLimitMiddleware)
     return app
 

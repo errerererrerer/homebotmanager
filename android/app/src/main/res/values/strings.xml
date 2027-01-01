@@ -3,6 +3,10 @@
     <string name="app_name">Roost</string>
     <string name="language_name">English</string>
     <string name="language_label">Language</string>
+    <string name="appearance_label">Appearance</string>
+    <string name="appearance_light">Light</string>
+    <string name="appearance_dark">Dark</string>
+    <string name="appearance_system">Same as phone</string>
     <string name="not_paired">This phone is not paired yet</string>
     <string name="cancel">Cancel</string>
     <string name="status_title">Bot status</string>
@@ -176,6 +180,7 @@
     <string name="usage_ram_used_total_label">Used / total</string>
     <string name="usage_ram_amount">%1$s / %2$s GB</string>
     <string name="usage_gpu_label">Graphics card</string>
+    <string name="usage_gpu_experimental">Experimental: not tested on a real AMD card</string>
     <string name="usage_gpu_numbered">%1$d. %2$s</string>
     <string name="usage_gpu_usage_label">GPU usage</string>
     <string name="usage_cpu">CPU</string>

@@ -39,6 +39,11 @@ import com.errerererrerer.roost.language.LanguageSelector
 import com.errerererrerer.roost.notices.NoticeCard
 import com.errerererrerer.roost.notices.NoticeStore
 import com.errerererrerer.roost.pairing.Pairing
+import com.errerererrerer.roost.status.ModelInfo
+import com.errerererrerer.roost.status.StatusState
+import com.errerererrerer.roost.theme.AppearanceManager
+import com.errerererrerer.roost.theme.AppearanceOption
+import com.errerererrerer.roost.theme.AppearanceSelector
 import com.errerererrerer.roost.theme.RoostCard
 import com.errerererrerer.roost.theme.SectionTitle
 
@@ -47,7 +52,12 @@ fun SettingsScreen(
     pairing: Pairing,
     languageManager: LanguageManager,
     onLanguageChange: (LanguageOption) -> Unit,
+    appearanceManager: AppearanceManager,
+    onAppearanceChange: (AppearanceOption) -> Unit,
     noticeStore: NoticeStore,
+    statusState: StatusState,
+    modeCard: @Composable (currentMode: String, models: List<ModelInfo>) -> Unit,
+    modeDialogOpen: Boolean,
     onBack: () -> Unit,
     onUnpair: () -> Unit,
     modifier: Modifier = Modifier
@@ -56,7 +66,7 @@ fun SettingsScreen(
     val versionName = remember(context) { packageVersionName(context) }
     val versionText = versionName ?: stringResource(R.string.settings_version_unknown)
     val showUnpairDialog = rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = !showUnpairDialog.value, onBack = onBack)
+    BackHandler(enabled = !showUnpairDialog.value && !modeDialogOpen, onBack = onBack)
 
     Column(modifier = modifier.fillMaxSize().imePadding()) {
         Row(
@@ -87,7 +97,26 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                AppearanceSelector(
+                    appearanceManager = appearanceManager,
+                    onSelect = onAppearanceChange,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 NoticeCard(store = noticeStore, modifier = Modifier.fillMaxWidth())
+            }
+            val status = statusState.status
+            if (status != null && status.models.isNotEmpty()) {
+                SectionTitle(text = stringResource(R.string.mode_title))
+                RoostCard(modifier = Modifier.fillMaxWidth()) {
+                    if (status.mode == "mixed") {
+                        Text(
+                            text = stringResource(R.string.model_mixed),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    modeCard(status.mode, status.models)
+                }
             }
             SectionTitle(text = stringResource(R.string.settings_phone))
             RoostCard(modifier = Modifier.fillMaxWidth()) {

@@ -3,9 +3,10 @@
 import asyncio
 import base64
 import json
+import logging
 import stat
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -15,7 +16,7 @@ import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -23,8 +24,10 @@ from starlette.types import Message, Scope
 
 from roost.app import create_app
 from roost.config import Settings
+from roost.limits import RequestLimiter
 from roost.pairing import create_pairing_code
 from roost.security import (
+    AuthenticationError,
     DEVICE_HEADER,
     KEY_HEADER,
     NONCE_HEADER,
@@ -153,6 +156,16 @@ def _app_with_route(settings: Settings, path: str, method: str) -> FastAPI:
         methods=[method],
     )
     return app
+
+
+def _recording_route(route: Mock) -> Callable[[], dict[str, str]]:
+    """Build a no-argument endpoint that records calls on a route double."""
+
+    def endpoint() -> dict[str, str]:
+        """Return the configured route result."""
+        return route()
+
+    return endpoint
 
 
 async def _body_result(request: Request) -> dict[str, str]:
@@ -520,3 +533,140 @@ def test_invalid_authentication_fields_have_one_response(
         response = _request_with_fields(settings, keys, phone, fields)
     assert (response.status_code, response.json()) == (401, {"detail": "unauthorized"})
     consume_mock.assert_not_called()
+
+
+def test_request_limit_returns_429_before_route(settings: Settings) -> None:
+    """The third request from one phone gets an exact 429 without a route call."""
+    clock = Mock(return_value=0.0)
+    limiter = RequestLimiter(limit=2, clock=clock)
+    route = Mock(return_value={"result": "ok"})
+    app = create_app(settings, request_limit=2)
+    app.add_api_route("/v1/test", _recording_route(route), methods=["GET"])
+
+    with (
+        patch("roost.app.verify_request"),
+        patch("roost.app.RequestLimiter", return_value=limiter),
+        TestClient(app) as client,
+    ):
+        responses = [client.get("/v1/test", headers={DEVICE_HEADER: "phone-a"}) for _ in range(3)]
+
+    assert [response.status_code for response in responses] == [200, 200, 429]
+    assert responses[2].json() == {"detail": "too many requests"}
+    assert responses[2].headers["retry-after"] == "60"
+    assert route.call_count == 2
+
+
+def test_request_limit_is_per_phone_and_verification_failures_are_free(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Each phone has its own window and verification failures consume no slot."""
+    clock = Mock(return_value=0.0)
+    limiter = RequestLimiter(limit=2, clock=clock)
+    route = Mock(return_value={"result": "ok"})
+    app = create_app(settings, request_limit=2)
+    app.add_api_route("/v1/test", _recording_route(route), methods=["GET"])
+
+    with (
+        patch("roost.app.RequestLimiter", return_value=limiter),
+        TestClient(app) as client,
+        caplog.at_level(logging.WARNING, logger="roost.app"),
+    ):
+        with patch("roost.app.verify_request", side_effect=AuthenticationError("bad signature")):
+            bad = client.get("/v1/test", headers={DEVICE_HEADER: "phone-a"})
+        with patch("roost.app.verify_request", side_effect=OSError("disk error")):
+            io_error = client.get("/v1/test", headers={DEVICE_HEADER: "phone-a"})
+        with patch("roost.app.verify_request"):
+            responses = [
+                client.get("/v1/test", headers={DEVICE_HEADER: "phone-a"}),
+                client.get("/v1/test", headers={DEVICE_HEADER: "phone-a"}),
+                client.get("/v1/test", headers={DEVICE_HEADER: "phone-a"}),
+                client.get("/v1/test", headers={DEVICE_HEADER: "phone-b"}),
+                client.get("/v1/test", headers={DEVICE_HEADER: "phone-b"}),
+                client.get("/v1/test", headers={DEVICE_HEADER: "phone-b"}),
+            ]
+
+    assert (bad.status_code, bad.json()) == (401, {"detail": "unauthorized"})
+    assert (io_error.status_code, io_error.json()) == (500, {"detail": "internal error"})
+    assert [response.status_code for response in responses] == [200, 200, 429, 200, 200, 429]
+    assert route.call_count == 4
+    rate_warnings = [record for record in caplog.records if record.message == "Request rate limit exceeded"]
+    assert len(rate_warnings) == 2
+    assert "phone-a" not in caplog.text
+    assert "phone-b" not in caplog.text
+
+
+def test_pair_requests_do_not_consume_request_limit(settings: Settings) -> None:
+    """The signature-exempt pairing branch leaves the authenticated limit untouched."""
+    limiter = RequestLimiter(limit=1, clock=Mock(return_value=0.0))
+    app = create_app(settings, request_limit=1)
+    app.add_api_route("/v1/test", lambda: {"result": "ok"}, methods=["GET"])
+
+    with (
+        patch("roost.app.verify_request") as verify_mock,
+        patch("roost.app.RequestLimiter", return_value=limiter),
+        TestClient(app) as client,
+    ):
+        pair_responses = [client.post("/v1/pair", json={}) for _ in range(2)]
+        authenticated = client.get("/v1/test", headers={DEVICE_HEADER: "phone-a"})
+
+    assert [response.status_code for response in pair_responses] == [422, 422]
+    assert authenticated.status_code == 200
+    assert verify_mock.call_count == 1
+
+
+def test_rate_limit_warning_series_reset_after_acceptance(settings: Settings, caplog: pytest.LogCaptureFixture) -> None:
+    """A new denial series is logged only after an accepted request."""
+    clock = Mock(return_value=0.0)
+    limiter = RequestLimiter(limit=1, clock=clock)
+    app = create_app(settings, request_limit=1)
+    app.add_api_route("/v1/test", lambda: {"result": "ok"}, methods=["GET"])
+
+    with (
+        patch("roost.app.verify_request"),
+        patch("roost.app.RequestLimiter", return_value=limiter),
+        TestClient(app) as client,
+        caplog.at_level(logging.WARNING, logger="roost.app"),
+    ):
+        responses = [client.get("/v1/test", headers={DEVICE_HEADER: "phone-a"}) for _ in range(3)]
+        clock.return_value = 60.0
+        responses.extend(
+            [
+                client.get("/v1/test", headers={DEVICE_HEADER: "phone-a"}),
+                client.get("/v1/test", headers={DEVICE_HEADER: "phone-a"}),
+            ]
+        )
+
+    assert [response.status_code for response in responses] == [200, 429, 429, 200, 429]
+    rate_warnings = [record for record in caplog.records if record.message == "Request rate limit exceeded"]
+    assert len(rate_warnings) == 2
+    assert "phone-a" not in caplog.text
+
+
+def test_long_poll_does_not_delay_the_next_rate_check(settings: Settings) -> None:
+    """The next request is limited from its arrival, not from a long route's end."""
+    clock = Mock(return_value=0.0)
+    limiter = RequestLimiter(limit=1, clock=clock)
+    router = APIRouter()
+
+    @router.post("/v1/notices")
+    async def post_notices() -> dict[str, str]:
+        """Advance the fake clock while the downstream route waits."""
+        clock.return_value = 110.0
+        return {"result": "ok"}
+
+    with (
+        patch("roost.app.create_notices_router", return_value=router),
+        patch("roost.app.RequestLimiter", return_value=limiter),
+        patch("roost.app.verify_request"),
+    ):
+        app = create_app(settings, request_limit=1)
+        app.add_api_route("/v1/test", lambda: {"result": "ok"}, methods=["GET"])
+        with TestClient(app) as client:
+            responses = [
+                client.post("/v1/notices", headers={DEVICE_HEADER: "phone-a"}),
+                client.get("/v1/test", headers={DEVICE_HEADER: "phone-a"}),
+                client.get("/v1/test", headers={DEVICE_HEADER: "phone-a"}),
+            ]
+
+    assert [response.status_code for response in responses] == [200, 200, 429]
+    assert responses[2].headers["retry-after"] == "60"

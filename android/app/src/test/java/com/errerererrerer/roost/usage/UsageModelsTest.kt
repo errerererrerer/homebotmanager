@@ -65,6 +65,51 @@ class UsageModelsTest {
     }
 
     @Test
+    fun parsesExperimentalGpuFlag() {
+        val body = fullUsageJson.replace(
+            "\"temperature_c\": 72.0",
+            "\"temperature_c\": 72.0,\n            \"experimental\": true"
+        )
+        val gpu = requireNotNull(requireNotNull(parseUsage(body)).gpu)
+
+        assertEquals(true, gpu.experimental)
+    }
+
+    @Test
+    fun defaultsMissingExperimentalGpuFlagToFalse() {
+        val gpu = requireNotNull(requireNotNull(parseUsage(fullUsageJson)).gpu)
+
+        assertEquals(false, gpu.experimental)
+    }
+
+    @Test
+    fun parsesExplicitFalseExperimentalGpuFlag() {
+        val body = fullUsageJson.replace(
+            "\"temperature_c\": 72.0",
+            "\"temperature_c\": 72.0,\n            \"experimental\": false"
+        )
+        val gpu = requireNotNull(requireNotNull(parseUsage(body)).gpu)
+
+        assertEquals(false, gpu.experimental)
+    }
+
+    @Test
+    fun experimentalGpuFlagDoesNotCountAsMeasurement() {
+        val empty = GpuUsage(
+            "Test GPU", null, null, null, null, null, null, experimental = true
+        )
+
+        assertEquals(false, empty.hasData())
+        assertEquals(true, empty.copy(percent = 1.0).hasData())
+        assertEquals(true, empty.copy(memoryUsedMb = 1.0).hasData())
+        assertEquals(true, empty.copy(memoryTotalMb = 1.0).hasData())
+        assertEquals(true, empty.copy(watts = 1.0).hasData())
+        assertEquals(true, empty.copy(limitWatts = 1.0).hasData())
+        assertEquals(true, empty.copy(temperatureC = 1.0).hasData())
+        assertEquals(true, empty.copy(experimental = false, percent = 1.0).hasData())
+    }
+
+    @Test
     fun parsesUptimeSeconds() {
         val body = fullUsageJson.replace(
             "\"cpu_temperature_c\": 61.5",

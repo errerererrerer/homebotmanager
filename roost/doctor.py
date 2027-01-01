@@ -11,6 +11,14 @@ from .config import Settings
 from .status import CommandRunner
 
 _TAILSCALE_WARNING = "WARN Tailscale: install and enable Tailscale, then run tailscale status"
+_TAILSCALE_NOT_INSTALLED = "WARN Tailscale: not installed; install it, then run sudo tailscale up"
+_TAILSCALE_SIGNED_OUT = "WARN Tailscale: not signed in; run sudo tailscale up"
+_TAILSCALE_TURNED_OFF = "WARN Tailscale: turned off; run sudo tailscale up"
+_TAILSCALE_STATE_WARNINGS = {
+    "NeedsLogin": _TAILSCALE_SIGNED_OUT,
+    "NoState": _TAILSCALE_SIGNED_OUT,
+    "Stopped": _TAILSCALE_TURNED_OFF,
+}
 _TAILSCALE_OPTIONS = {"stdin": subprocess.DEVNULL, "capture_output": True, "text": True, "timeout": 5.0}
 _DNS_PATTERN = re.compile(r"[A-Za-z0-9.-]+")
 
@@ -64,17 +72,23 @@ def _model_lines(settings: Settings) -> list[str]:
     return lines
 
 
-def _tailscale_address(result: subprocess.CompletedProcess[str], port: int) -> str | None:
-    """Extract a safe phone address from one Tailscale response."""
-    if result.returncode != 0:
-        return None
+def _tailscale_json_object(output: str) -> dict[str, object] | None:
+    """Return a JSON object, or None when the response is unreadable."""
     try:
-        data = json.loads(result.stdout)
+        data = json.loads(output)
     except (ValueError, TypeError, RecursionError):
         return None
-    if not isinstance(data, dict) or not isinstance(data.get("Self"), dict):
+    if not isinstance(data, dict):
         return None
-    dns_name = data["Self"].get("DNSName")
+    return data
+
+
+def _tailscale_address(data: dict[str, object], port: int) -> str | None:
+    """Extract a safe phone address from parsed Tailscale data."""
+    self_data = data.get("Self")
+    if not isinstance(self_data, dict):
+        return None
+    dns_name = self_data.get("DNSName")
     if not isinstance(dns_name, str):
         return None
     dns_name = dns_name.removesuffix(".")
@@ -87,9 +101,19 @@ def _tailscale_line(settings: Settings, runner: CommandRunner) -> str:
     """Return a Tailscale address or a safe installation warning."""
     try:
         result = runner(["tailscale", "status", "--json"], **_TAILSCALE_OPTIONS)
+    except FileNotFoundError:
+        return _TAILSCALE_NOT_INSTALLED
     except (OSError, subprocess.SubprocessError):
         return _TAILSCALE_WARNING
-    address = _tailscale_address(result, settings.port)
+    data = _tailscale_json_object(result.stdout)
+    if data is None:
+        return _TAILSCALE_WARNING
+    backend_state = data.get("BackendState")
+    if isinstance(backend_state, str) and backend_state in _TAILSCALE_STATE_WARNINGS:
+        return _TAILSCALE_STATE_WARNINGS[backend_state]
+    if result.returncode != 0:
+        return _TAILSCALE_WARNING
+    address = _tailscale_address(data, settings.port)
     return address if address is not None else _TAILSCALE_WARNING
 
 

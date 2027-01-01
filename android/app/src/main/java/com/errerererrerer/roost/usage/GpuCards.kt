@@ -37,6 +37,13 @@ fun GpuCards(cards: List<GpuUsage>?, locale: Locale) {
         ) {
             SectionTitle(text = title)
             RoostCard {
+                if (card.experimental) {
+                    Text(
+                        text = stringResource(R.string.usage_gpu_experimental),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (!card.hasData()) {
                     Text(
                         text = stringResource(R.string.usage_no_data),

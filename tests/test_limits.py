@@ -2,7 +2,7 @@
 
 import asyncio
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,7 +10,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from roost.app import create_app
 from roost.config import Settings
-from roost.limits import MAX_BODY_BYTES, BodyLimitMiddleware
+from roost.limits import MAX_BODY_BYTES, BodyLimitMiddleware, RequestLimiter
 
 
 def _request(body: bytes, more_body: bool = False) -> Message:
@@ -159,3 +159,41 @@ def test_create_app_enforces_limit_before_routing(tmp_path: Path) -> None:
     assert response.status_code == 413
     assert response.json() == {"detail": "payload too large"}
     assert response.headers["connection"] == "close"
+
+
+def test_default_limit_accepts_600_requests_and_expires_at_60_seconds() -> None:
+    """The default window accepts 600 requests and reopens at its boundary."""
+    clock = Mock(return_value=0.0)
+    limiter = RequestLimiter(clock=clock)
+
+    assert [limiter.check("phone-a") for _ in range(600)] == [None] * 600
+    assert limiter.check("phone-a") == 60
+    clock.return_value = 60.0
+    assert limiter.check("phone-a") is None
+
+
+def test_rejected_requests_do_not_extend_a_full_window() -> None:
+    """Rejected requests leave the oldest accepted timestamp unchanged."""
+    clock = Mock(return_value=0.0)
+    limiter = RequestLimiter(limit=2, clock=clock)
+
+    assert [limiter.check("phone-a") for _ in range(4)] == [None, None, 60, 60]
+    clock.return_value = 10.0
+    assert limiter.check("phone-a") == 50
+
+
+def test_retry_after_rounds_up_and_devices_have_independent_windows() -> None:
+    """Retry values round up, expire exactly at 60 seconds and stay per phone."""
+    clock = Mock(return_value=0.0)
+    limiter = RequestLimiter(limit=1, clock=clock)
+
+    assert limiter.check("phone-a") is None
+    clock.return_value = 10.0
+    assert limiter.check("phone-a") == 50
+    clock.return_value = 20.0
+    assert limiter.check("phone-a") == 40
+    assert limiter.check("phone-b") is None
+    clock.return_value = 59.5
+    assert limiter.check("phone-a") == 1
+    clock.return_value = 60.0
+    assert limiter.check("phone-a") is None

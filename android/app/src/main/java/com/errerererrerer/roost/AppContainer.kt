@@ -20,6 +20,8 @@ import com.errerererrerer.roost.security.RequestSigner
 import com.errerererrerer.roost.security.newNonce
 import com.errerererrerer.roost.status.BotListStore
 import com.errerererrerer.roost.status.PreferencesBotListStore
+import com.errerererrerer.roost.theme.AppearanceManager
+import com.errerererrerer.roost.theme.PreferencesAppearanceStore
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +34,10 @@ class AppContainer(context: Context) {
 
     val languageManager = LanguageManager(
         PreferencesLanguageStore(context.applicationContext, dispatcher)
+    )
+
+    val appearanceManager = AppearanceManager(
+        PreferencesAppearanceStore(context.applicationContext, dispatcher)
     )
 
     val pairingService = PairingService(keys, store) { address ->

@@ -31,6 +31,7 @@ import com.errerererrerer.roost.pairing.PairingViewModel
 import com.errerererrerer.roost.share.ShareDialog
 import com.errerererrerer.roost.share.ShareViewModel
 import com.errerererrerer.roost.share.sharedContentFromIntent
+import com.errerererrerer.roost.theme.AppearanceOption
 import com.errerererrerer.roost.theme.RoostTheme
 import kotlinx.coroutines.launch
 
@@ -47,8 +48,13 @@ class MainActivity : FragmentActivity() {
     private val shareViewModel: ShareViewModel by viewModels()
 
     override fun attachBaseContext(newBase: Context) {
-        val manager = (newBase.applicationContext as RoostApplication).container.languageManager
-        super.attachBaseContext(manager.localizedContext(newBase))
+        val container = (newBase.applicationContext as RoostApplication).container
+        super.attachBaseContext(
+            container.appearanceManager.themedContext(
+                newBase,
+                container.languageManager.current.value.locale
+            )
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -89,6 +95,8 @@ class MainActivity : FragmentActivity() {
                                     pairing = currentStatus.pairing,
                                     languageManager = container.languageManager,
                                     onLanguageChange = ::onLanguageChange,
+                                    appearanceManager = container.appearanceManager,
+                                    onAppearanceChange = ::onAppearanceChange,
                                     container = container,
                                     activity = this@MainActivity,
                                     onUnpair = {
@@ -114,6 +122,13 @@ class MainActivity : FragmentActivity() {
     private fun onLanguageChange(option: LanguageOption) {
         lifecycleScope.launch {
             container.languageManager.select(option)
+            recreate()
+        }
+    }
+
+    private fun onAppearanceChange(option: AppearanceOption) {
+        lifecycleScope.launch {
+            container.appearanceManager.select(option)
             recreate()
         }
     }
