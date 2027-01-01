@@ -3,8 +3,11 @@
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 INSTALL_SCRIPT = ROOT / "install.sh"
@@ -34,6 +37,7 @@ exit 0
 """
 
 FAKE_VENV_PYTHON = """#!/bin/sh
+[ "${FAKE_ECHO_COMMANDS:-0}" != "1" ] || printf '%s\\n' "$*" >&2
 {
     printf 'venv-python'
     for arg in "$@"; do
@@ -46,6 +50,13 @@ if [ "$1" = "-m" ] && [ "$2" = "pip" ]; then
 fi
 if [ "$1" = "-m" ] && [ "$2" = "roost" ]; then
     case "$3" in
+        bots)
+            if [ "$FAKE_BOTS_STATUS" -ne 0 ] || [ "${5:-}" = "$FAKE_EMPTY_BOTS_DIR" ]; then
+                printf 'No ready bots. Set API_SERVER_ENABLED=true and API_SERVER_KEY in the bot .env; use different API_SERVER_PORT values for multiple bots.\\n'
+                exit 1
+            fi
+            printf 'Ready bots:\\nbot-one: 8645\\n'
+            ;;
         init)
             if [ "$FAKE_INIT_STATUS" -ne 0 ]; then
                 exit "$FAKE_INIT_STATUS"
@@ -171,6 +182,8 @@ def _make_harness(tmp_path: Path, include_tailscale: bool = True) -> InstallHarn
             "FAKE_PYTHON_VERSION_STATUS": "0",
             "FAKE_VENV_STATUS": "0",
             "FAKE_INIT_STATUS": "0",
+            "FAKE_BOTS_STATUS": "0",
+            "FAKE_EMPTY_BOTS_DIR": "",
             "FAKE_TAILSCALE_STATUS": "0",
             "FAKE_TAILSCALE_SERVE_STATUS": "0",
         }
@@ -184,6 +197,22 @@ def _run_install(harness: InstallHarness, bots_dir: Path) -> subprocess.Complete
         [str(harness.script), str(bots_dir)],
         env=harness.env,
         stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+
+
+def _run_interactive(harness: InstallHarness, input_text: str) -> subprocess.CompletedProcess[str]:
+    """Run the installer with a real pseudo-terminal and scripted answers."""
+    script = shutil.which("script")
+    if script is None:
+        raise RuntimeError("script utility is required")
+    return subprocess.run(
+        [script, "-q", "-e", "-c", shlex.quote(str(harness.script)), "/dev/null"],
+        input=input_text,
+        env=harness.env,
         capture_output=True,
         text=True,
         timeout=10,
@@ -217,8 +246,12 @@ def test_first_install_runs_commands_in_order(tmp_path: Path) -> None:
     result = _run_install(harness, bots_dir)
 
     assert result.returncode == 0
+    assert "Ready bots:\nbot-one: 8645\n" in result.stdout
+    assert "Directory with your bots" not in result.stdout
+    assert "Use these bots? [Y/n]" not in result.stdout
     assert _commands(harness.log) == [
         PIP_COMMAND,
+        f"venv-python|-m|roost|bots|--bots-dir|{bots_dir}",
         f"venv-python|-m|roost|init|--bots-dir|{bots_dir}",
         f"venv-python|-m|roost|service|--config|{config}",
         DAEMON_COMMAND,
@@ -291,6 +324,7 @@ def test_broken_venv_is_recreated_on_retry(tmp_path: Path) -> None:
     assert _commands(harness.log) == [
         PIP_VERSION_COMMAND,
         PIP_COMMAND,
+        f"venv-python|-m|roost|bots|--bots-dir|{bots_dir}",
         f"venv-python|-m|roost|init|--bots-dir|{bots_dir}",
         f"venv-python|-m|roost|service|--config|{config}",
         DAEMON_COMMAND,
@@ -313,6 +347,7 @@ def test_init_failure_stops_before_systemctl(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert _commands(harness.log) == [
         PIP_COMMAND,
+        f"venv-python|-m|roost|bots|--bots-dir|{bots_dir}",
         f"venv-python|-m|roost|init|--bots-dir|{bots_dir}",
     ]
 
@@ -347,6 +382,7 @@ def test_tailscale_failure_prints_sudo_command_and_continues(tmp_path: Path) -> 
     ) in result.stdout
     assert _commands(harness.log) == [
         PIP_COMMAND,
+        f"venv-python|-m|roost|bots|--bots-dir|{bots_dir}",
         f"venv-python|-m|roost|init|--bots-dir|{bots_dir}",
         f"venv-python|-m|roost|service|--config|{config}",
         DAEMON_COMMAND,
@@ -376,6 +412,7 @@ def test_tailscale_status_failure_prints_sign_in_message_and_skips_serve(tmp_pat
     assert "sudo tailscale serve" not in result.stdout
     assert commands == [
         PIP_COMMAND,
+        f"venv-python|-m|roost|bots|--bots-dir|{bots_dir}",
         f"venv-python|-m|roost|init|--bots-dir|{bots_dir}",
         f"venv-python|-m|roost|service|--config|{config}",
         DAEMON_COMMAND,
@@ -385,6 +422,95 @@ def test_tailscale_status_failure_prints_sign_in_message_and_skips_serve(tmp_pat
         f"venv-python|-m|roost|check|--config|{config}",
     ]
     assert TAILSCALE_COMMAND not in commands
+
+
+def test_install_with_folder_without_ready_bots_stops_before_init(tmp_path: Path) -> None:
+    """A supplied folder with no ready bots never reaches init or systemd."""
+    harness = _make_harness(tmp_path)
+    bots_dir = harness.script.parent / "empty bots"
+    harness.env["FAKE_BOTS_STATUS"] = "1"
+    result = _run_install(harness, bots_dir)
+    assert result.returncode == 1
+    assert _commands(harness.log) == [
+        PIP_COMMAND,
+        f"venv-python|-m|roost|bots|--bots-dir|{bots_dir}",
+    ]
+    assert not (harness.home / ".config" / "roost" / "roost.toml").exists()
+
+
+@pytest.mark.parametrize("argument", [None, ""], ids=["missing", "empty"])
+def test_install_without_argument_without_tty_fails_immediately(tmp_path: Path, argument: str | None) -> None:
+    """Missing and empty folder arguments fail before reading an open stdin pipe."""
+    harness = _make_harness(tmp_path)
+    command = [str(harness.script)] + ([] if argument is None else [argument])
+    with subprocess.Popen(
+        command,
+        env=harness.env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            pytest.fail("The installer waited for input without a folder argument")
+    assert process.returncode == 1
+    assert stdout == ""
+    assert stderr == "Error: Directory with your bots is required when no terminal is available.\n"
+    assert not harness.log.exists()
+
+
+@pytest.mark.parametrize("use_fallback", [False, True])
+def test_interactive_enter_accepts_hermes_proposal(tmp_path: Path, use_fallback: bool) -> None:
+    """Enter accepts HERMES_HOME or an existing ~/.hermes fallback."""
+    harness = _make_harness(tmp_path)
+    if use_fallback:
+        proposed = harness.home / ".hermes"
+        harness.env["HERMES_HOME"] = ""
+    else:
+        proposed = harness.script.parent / "hermes home"
+        harness.env["HERMES_HOME"] = str(proposed)
+    proposed.mkdir()
+    bots_command = f"venv-python|-m|roost|bots|--bots-dir|{proposed}"
+    init_command = f"venv-python|-m|roost|init|--bots-dir|{proposed}"
+    confirmation = "Use these bots? [Y/n]"
+    harness.env["FAKE_ECHO_COMMANDS"] = "1"
+    result = _run_interactive(harness, "\n\nn\n")
+    assert result.returncode == 0
+    assert f"Directory with your bots [{proposed}]" in result.stdout
+    assert confirmation in result.stdout
+    assert _commands(harness.log)[1:3] == [bots_command, init_command]
+    assert result.stdout.index("roost bots") < result.stdout.index(confirmation) < result.stdout.index("roost init")
+
+
+@pytest.mark.parametrize("reject", [True, False])
+def test_interactive_retry_returns_to_folder_prompt(tmp_path: Path, reject: bool) -> None:
+    """Rejection and no-ready results repeat folder selection before one init."""
+    harness = _make_harness(tmp_path)
+    first = harness.script.parent / "first bots"
+    second = harness.script.parent / "second bots"
+    if reject:
+        input_text = f"{first}\nn\n{second}\ny\nn\n"
+        confirmation_count = 2
+    else:
+        harness.env["FAKE_EMPTY_BOTS_DIR"] = str(first)
+        input_text = f"{first}\n{second}\ny\nn\n"
+        confirmation_count = 1
+    result = _run_interactive(harness, input_text)
+    assert result.returncode == 0
+    assert result.stdout.count("Directory with your bots") == 2
+    assert result.stdout.count("Use these bots? [Y/n]") == confirmation_count
+    commands = _commands(harness.log)
+    bots_commands = [line for line in commands if "|roost|bots|" in line]
+    init_commands = [line for line in commands if "|roost|init|" in line]
+    assert bots_commands == [
+        f"venv-python|-m|roost|bots|--bots-dir|{first}",
+        f"venv-python|-m|roost|bots|--bots-dir|{second}",
+    ]
+    assert init_commands == [f"venv-python|-m|roost|init|--bots-dir|{second}"]
+    assert commands.index(bots_commands[0]) < commands.index(bots_commands[1]) < commands.index(init_commands[0])
 
 
 def test_missing_tailscale_prints_install_message_and_continues(tmp_path: Path) -> None:
@@ -403,6 +529,7 @@ def test_missing_tailscale_prints_install_message_and_continues(tmp_path: Path) 
     assert "sudo tailscale" not in result.stdout
     assert _commands(harness.log) == [
         PIP_COMMAND,
+        f"venv-python|-m|roost|bots|--bots-dir|{bots_dir}",
         f"venv-python|-m|roost|init|--bots-dir|{bots_dir}",
         f"venv-python|-m|roost|service|--config|{config}",
         DAEMON_COMMAND,

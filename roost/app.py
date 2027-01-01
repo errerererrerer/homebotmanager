@@ -5,6 +5,7 @@ import secrets
 import subprocess
 import time
 from collections import deque
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from .files import PhoneFiles, create_router as create_files_router
 from .limits import BodyLimitMiddleware, RequestLimiter
 from .jobs import JobManager
 from .mode import ModeSwitcher, create_router as create_mode_router
+from .model_switch import ModelSwitchService
 from .messages import NoteStyle, create_router as create_messages_router
 from .notices import NoticeDependencies, create_router as create_notices_router
 from .pairing import register_phone
@@ -144,7 +146,11 @@ class AuthenticationMiddleware:
         await self.app(scope, receive_body, send)
 
 
-def create_app(settings: Settings, request_limit: int = 600) -> FastAPI:
+def create_app(
+    settings: Settings,
+    request_limit: int = 600,
+    opener: Callable[..., object] | None = None,
+) -> FastAPI:
     """Create an application with documentation endpoints disabled."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
@@ -160,7 +166,7 @@ def create_app(settings: Settings, request_limit: int = 600) -> FastAPI:
         app.state.response_collector.store,
         app.state.response_collector.collect_now,
     )
-    app.include_router(create_status_router(settings, registry, subprocess.run))
+    app.include_router(create_status_router(settings, registry, subprocess.run, opener=opener))
     app.include_router(create_files_router(app.state.files))
     usage = UsageDependencies(
         settings.bots_dir,
@@ -176,8 +182,18 @@ def create_app(settings: Settings, request_limit: int = 600) -> FastAPI:
     app.include_router(create_usage_router(usage))
     jobs = JobManager()
     audit = partial(write_audit, settings.state_dir)
-    mode_switcher = ModeSwitcher(jobs, settings.state_dir, subprocess.run, audit)
-    app.include_router(create_mode_router(mode_switcher, models=settings.models))
+    app.include_router(
+        create_mode_router(
+            ModeSwitcher(
+                jobs,
+                settings.state_dir,
+                subprocess.run,
+                audit,
+                switch_service=ModelSwitchService(settings, registry, subprocess.run, opener=opener),
+            ),
+            models=settings.models,
+        )
+    )
     relay = TelegramRelay(
         settings.state_dir,
         TelegramSender(settings.bots_dir, bots=bot_names).send,

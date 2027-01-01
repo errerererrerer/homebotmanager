@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.20.0] - 2027-01-01
+
+Works with a standard Hermes folder, finds your models and switches between them.
+
+### Added
+
+- The installer suggests your Hermes folder, lists the bots it found and tells why a bot was skipped
+- The server works with the Hermes folder (`~/.hermes` with profiles) as well as with one env file per bot
+- The command `roost bots` lists ready and skipped bots without changing anything
+- The server finds models in Basalt, Ollama and llama-server by itself
+- Settings and the Status tab show all found models, which one is in memory and which one the bots use
+- You can switch all bots to a found model from the phone: the server loads it, tests it and only then changes the bot settings
+- After a failed switch the server restores the previous model and the app tells why it failed
+
+Good to know:
+- Hermes needs a model with at least 64,000 tokens of context, smaller models are refused
+
 ## [0.19.0] - 2027-01-01
 
 Appearance choice, a safer installer and a shorter README.

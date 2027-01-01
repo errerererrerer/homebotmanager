@@ -6,13 +6,14 @@ import shutil
 import stat
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, cast
 
 from pydantic import BaseModel, Field
 
+from .bot_paths import bot_directory
 from .files import MAX_FILE_BYTES, PhoneFiles
 
 _MAX_AGE_SECONDS = 30 * 24 * 60 * 60
@@ -41,6 +42,17 @@ def _directory(path: str | Path, dir_fd: int | None = None) -> Iterator[int]:
         yield descriptor
     finally:
         os.close(descriptor)
+
+
+@contextmanager
+def _open_bot_directory(bots_dir: Path, bot: str) -> Iterator[int]:
+    """Open the shared bot directory component by component without links."""
+    relative = os.path.relpath(bot_directory(bots_dir, bot), bots_dir)
+    with _directory(bots_dir) as bots_fd, ExitStack() as stack:
+        descriptor = bots_fd
+        for component in relative.split(os.sep):
+            descriptor = stack.enter_context(_directory(component, descriptor))
+        yield descriptor
 
 
 @contextmanager
@@ -150,17 +162,16 @@ class BotFiles:
             return []
         sources = [_checked_source(self._uploads, device_id, item) for item in files]
         _validate_bot(bot)
-        pc_home = self._bots_dir / bot / "cache" / "roost"
+        pc_home = bot_directory(self._bots_dir, bot) / "cache" / "roost"
         returned: list[str] = []
-        with _directory(self._bots_dir) as bots_fd:
-            with _directory(bot, bots_fd) as bot_fd:
-                with _child_directory(bot_fd, "cache") as cache_fd:
-                    with _child_directory(cache_fd, "roost") as home_fd:
-                        _clean_old_files(home_fd)
-                        for item, source in zip(files, sources, strict=True):
-                            name = _safe_name(item.id, item.name)
-                            _copy_file(source, home_fd, name)
-                            returned.append(_returned_path(self._bot_home, pc_home, name))
+        with _open_bot_directory(self._bots_dir, bot) as bot_fd:
+            with _child_directory(bot_fd, "cache") as cache_fd:
+                with _child_directory(cache_fd, "roost") as home_fd:
+                    _clean_old_files(home_fd)
+                    for item, source in zip(files, sources, strict=True):
+                        name = _safe_name(item.id, item.name)
+                        _copy_file(source, home_fd, name)
+                        returned.append(_returned_path(self._bot_home, pc_home, name))
         for source in sources:
             with suppress(OSError):
                 source.unlink()

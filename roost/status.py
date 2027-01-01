@@ -3,12 +3,16 @@
 import subprocess
 import time
 from collections.abc import Callable
-from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
+from pathlib import Path, PurePosixPath
 
 from fastapi import APIRouter, HTTPException, Query
 
 from .bots import BotRegistry, BotStatus
 from .config import ModelConfig, Settings
+from .bot_model import used_detected_model
+from .model_discovery import DetectedModel, discover_models
 from .plan_progress import PlanProgressReader
 
 CommandRunner = Callable[..., subprocess.CompletedProcess[str]]
@@ -64,6 +68,63 @@ def current_mode(
     return "mixed"
 
 
+def _detected_entry(model: DetectedModel) -> dict[str, object]:
+    """Serialize one detected model without its private address or context."""
+    label = PurePosixPath(model.name).name if model.name.startswith("/") else model.name
+    state = {True: "active", False: "inactive"}.get(model.loaded, "unknown")
+    return {"id": model.id, "label": label, "state": state, "program": model.program, "loaded": model.loaded}
+
+
+def _matching_detected(config: ModelConfig, detected: tuple[DetectedModel, ...]) -> DetectedModel | None:
+    """Find the first Basalt or llama-server entry named by a configured model."""
+    if not config.model:
+        return None
+    return next(
+        (model for model in detected if model.program in ("Basalt", "llama-server") and model.name == config.model),
+        None,
+    )
+
+
+def _model_entries(
+    model_configs: tuple[ModelConfig, ...],
+    services: dict[str, str],
+    detected: tuple[DetectedModel, ...],
+) -> tuple[list[dict[str, object]], tuple[DetectedModel, ...]]:
+    """Combine configured and detected entries and return unlinked candidates."""
+    entries: list[dict[str, object]] = []
+    linked_ids: set[str] = set()
+    for config in model_configs:
+        match = _matching_detected(config, detected)
+        entry: dict[str, object] = {
+            "id": config.id,
+            "label": config.label,
+            "state": services.get(config.service, "unknown"),
+            "program": None,
+            "loaded": None,
+        }
+        if match is not None:
+            entry.update(program=match.program, loaded=match.loaded)
+            linked_ids.add(match.id)
+        entries.append(entry)
+    remaining = tuple(model for model in detected if model.id not in linked_ids)
+    entries.extend(_detected_entry(model) for model in remaining)
+    return entries, remaining
+
+
+def _mode_with_detected(
+    settings: Settings,
+    bots: list[BotStatus],
+    services: dict[str, str],
+    remaining: tuple[DetectedModel, ...],
+) -> str:
+    """Use a confirmed unlinked detected model without changing legacy mode rules."""
+    mode = current_mode(services, bots, models=settings.models)
+    if not remaining:
+        return mode
+    used = used_detected_model(settings.bots_dir, settings.bots, remaining)
+    return used.id if used is not None else mode
+
+
 def queue_held(bots_dir: Path) -> bool:
     """Return whether the planner dispatch queue hold marker exists."""
     return (bots_dir / "planner-dispatch.hold").exists()
@@ -89,7 +150,11 @@ def group_running(runner: CommandRunner, timeout: float = 5.0) -> bool | None:
 
 
 def create_router(
-    settings: Settings, registry: BotRegistry, runner: CommandRunner, clock: Callable[[], float] | None = None
+    settings: Settings,
+    registry: BotRegistry,
+    runner: CommandRunner,
+    clock: Callable[[], float] | None = None,
+    opener: Callable[..., object] | None = None,
 ) -> APIRouter:
     """Create the signed-by-middleware status router with injected dependencies."""
     router = APIRouter()
@@ -122,17 +187,21 @@ def create_router(
         try:
             request_time = int(time.time() if clock is None else clock())
             services = service_states(runner, models=model_configs)
-            bots = registry.statuses()
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                bots_future = executor.submit(registry.statuses)
+                detected_future = executor.submit(discover_models, settings.model_url, settings.port, opener)
+                bots = bots_future.result()
+                detected = ()
+                with suppress(Exception):
+                    detected = detected_future.result()
             group_state = group_running(runner) if settings.approvals else None
             plan_progress = progress_reader.read(group_state, request_time=request_time) if settings.approvals else None
+            entries, remaining = _model_entries(model_configs, services, detected)
             return {
                 "request_time": request_time,
-                "mode": current_mode(services, bots, models=model_configs),
+                "mode": _mode_with_detected(settings, bots, services, remaining),
                 "services": services,
-                "models": [
-                    {"id": model.id, "label": model.label, "state": services.get(model.service, "unknown")}
-                    for model in model_configs
-                ],
+                "models": entries,
                 "bots": [
                     {
                         "name": bot.name,

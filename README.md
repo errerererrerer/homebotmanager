@@ -29,6 +29,7 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 `install.sh` installs or updates the server and preserves existing settings when run again. Tailscale setup may require `sudo`. On the phone, allow installation from the computer; USB debugging must be enabled for `adb`.
+`install.sh` proposes `$HERMES_HOME`; if it is empty and `~/.hermes` exists, it proposes `~/.hermes`. It lists ready bots and skipped bots with the reason for each skip. Set `API_SERVER_ENABLED=true` in each bot `.env` so that Hermes opens its API. The installer skips bots whose API is turned off. Each bot needs an `API_SERVER_KEY` of at least 16 characters; with several bots, each has a separate `API_SERVER_PORT`. Use separate `<name>.env` files or the Hermes layout with the default bot's `.env` in the Hermes root and profile `.env` files in `profiles/<name>/`.
 
 When `install.sh` offers to pair a phone, answer `n` until the app is installed. The last command prints a one-time code: enter it in the app together with the address printed by `check`. If the server must keep running without a login, also run `loginctl enable-linger`.
 
@@ -48,6 +49,8 @@ systemctl --user restart roost
 tailscale serve --bg --tcp 8650 tcp://127.0.0.1:8650
 ```
 
+The `--bots-dir` option accepts both layouts: separate `<name>.env` files or the Hermes root with profiles in `profiles/<name>/`.
+
 ## Building and installing the Android app
 
 A ready APK is attached to each release on the [Releases page](https://github.com/errerererrerer/roost/releases). It is signed with a different key than your own build, so uninstall one before you install the other.
@@ -55,6 +58,8 @@ A ready APK is attached to each release on the [Releases page](https://github.co
 Install JDK 21 and Android SDK 37 and set `ANDROID_HOME` to the Android SDK directory. The Quick start Gradle command builds the debug APK; `adb install -r android/app/build/outputs/apk/debug/app-debug.apk` installs the APK. Updates require the same signing key. Keep the debug key from `~/.android/debug.keystore` and never publish it.
 
 The app lets you choose English or Polish in the Settings screen, available from the gear icon on each main tab. The screen also contains notifications, Appearance (Light, Dark, or Same as phone), Model selection, and phone unpairing and shows the app version from the package. To add another language, create `res/values-<code>/strings.xml` and add one entry to `LANGUAGE_OPTIONS`.
+
+The app shows models found in Basalt, Ollama and llama-server and switches all bots to them.
 
 ## Pairing a phone
 

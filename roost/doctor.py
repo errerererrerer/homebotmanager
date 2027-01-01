@@ -7,6 +7,7 @@ import re
 import subprocess
 
 from .bots import BotRegistry
+from .bot_paths import bot_env_path
 from .config import Settings
 from .status import CommandRunner
 
@@ -51,7 +52,7 @@ def _bot_lines(registry: BotRegistry, bots_dir: Path) -> list[str]:
         elif status.state == "unresponsive":
             bot = registry.get(status.name)
             if bot is not None and not bot.api_key:
-                env_path = bots_dir / f"{status.name}.env"
+                env_path = bot_env_path(bots_dir, status.name)
                 lines.append(f"WARN Bot {status.name}: API_SERVER_KEY is missing; set API_SERVER_KEY in {env_path}")
             else:
                 lines.append(f"WARN Bot {status.name}: unresponsive; check the bot API key and endpoint")

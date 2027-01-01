@@ -188,6 +188,75 @@ class StatusViewModelTest {
     }
 
     @Test
+    fun refreshSetsLoadingImmediatelyAndRejectsOverlappingRequests() = runTest {
+        useStatusTestMain()
+        val firstResponse = CompletableDeferred<ApiResult>()
+        val secondResponse = CompletableDeferred<ApiResult>()
+        val responses = mutableListOf(firstResponse)
+        var requests = 0
+        val viewModel = StatusViewModel {
+            requests += 1
+            responses.removeAt(0).await()
+        }
+
+        viewModel.refresh()
+
+        assertEquals(1, requests)
+        assertEquals(true, viewModel.state.value.loading)
+
+        firstResponse.complete(ApiResult.Success(validBody))
+        advanceUntilIdle()
+        assertEquals(validStatus, viewModel.state.value.status)
+        assertEquals(emptyList<ModelInfo>(), viewModel.state.value.status?.models)
+        assertEquals(false, viewModel.state.value.loading)
+
+        responses += secondResponse
+        viewModel.refresh()
+        assertEquals(2, requests)
+        assertEquals(true, viewModel.state.value.loading)
+
+        viewModel.refresh()
+        assertEquals(2, requests)
+        assertEquals(true, viewModel.state.value.loading)
+
+        secondResponse.complete(ApiResult.Success(serverBody))
+        advanceUntilIdle()
+        assertEquals(
+            listOf(ModelInfo("custom", "Custom")),
+            viewModel.state.value.status?.models
+        )
+        assertEquals(false, viewModel.state.value.loading)
+    }
+
+    @Test
+    fun watchAndRefreshShareTheSameMutex() = runTest {
+        useStatusTestMain()
+        val pending = CompletableDeferred<ApiResult>()
+        var requests = 0
+        val viewModel = StatusViewModel {
+            requests += 1
+            pending.await()
+        }
+
+        val watcher = launch { viewModel.watch() }
+        runCurrent()
+        assertEquals(1, requests)
+        assertEquals(true, viewModel.state.value.loading)
+
+        viewModel.refresh()
+        assertEquals(1, requests)
+        assertEquals(true, viewModel.state.value.loading)
+
+        pending.complete(ApiResult.Success(validBody))
+        runCurrent()
+        assertEquals(validStatus, viewModel.state.value.status)
+        assertEquals(false, viewModel.state.value.loading)
+
+        watcher.cancel()
+        runCurrent()
+    }
+
+    @Test
     fun errorsRetainLastStatusAndValidResponseClearsError() = runTest {
         useStatusTestMain()
         val cases = listOf(

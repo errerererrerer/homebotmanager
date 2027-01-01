@@ -18,7 +18,11 @@ sealed interface ModeState {
     data object Unlocking : ModeState
     data class Switching(val mode: String, val offline: Boolean = false) : ModeState
     data class Done(val mode: String) : ModeState
-    data class Failed(val error: ModeError, val reason: String? = null) : ModeState
+    data class Failed(
+        val error: ModeError,
+        val reason: String? = null,
+        val restore: ModeRestore? = null
+    ) : ModeState
 }
 
 enum class ModeError {
@@ -26,10 +30,44 @@ enum class ModeError {
     UNLOCK_UNAVAILABLE,
     OFFLINE,
     BUSY,
+    BOTS_BUSY,
+    BOT_SETTINGS_NOT_SUPPORTED,
+    CONTEXT_TOO_SMALL,
+    UNLOAD_FAILED,
+    LOAD_FAILED,
+    TEST_FAILED,
+    BOT_SETTINGS_NOT_SAVED,
     UNPAIRED,
     SCRIPT,
     FORGOTTEN,
     SERVER
+}
+
+enum class ModeRestore {
+    RESTORED,
+    NOT_RESTORED
+}
+
+fun modeFailure(detail: String?, reason: String?): ModeState.Failed {
+    val error = when (detail) {
+        "bots busy" -> ModeError.BOTS_BUSY
+        "bot settings not supported" -> ModeError.BOT_SETTINGS_NOT_SUPPORTED
+        "context too small" -> ModeError.CONTEXT_TOO_SMALL
+        "unload failed" -> ModeError.UNLOAD_FAILED
+        "load failed" -> ModeError.LOAD_FAILED
+        "test failed" -> ModeError.TEST_FAILED
+        "bot settings not saved" -> ModeError.BOT_SETTINGS_NOT_SAVED
+        else -> ModeError.SCRIPT
+    }
+    if (error == ModeError.SCRIPT) {
+        return ModeState.Failed(error, reason ?: detail)
+    }
+    val restore = when (reason) {
+        "previous model restored" -> ModeRestore.RESTORED
+        "previous model not restored" -> ModeRestore.NOT_RESTORED
+        else -> null
+    }
+    return ModeState.Failed(error, reason, restore)
 }
 
 class ModeViewModel(private val client: SignedClient) : ViewModel() {
@@ -103,10 +141,7 @@ class ModeViewModel(private val client: SignedClient) : ViewModel() {
                             return
                         }
                         "failed" -> {
-                            mutableState.value = ModeState.Failed(
-                                ModeError.SCRIPT,
-                                job.reason ?: job.detail
-                            )
+                            mutableState.value = modeFailure(job.detail, job.reason)
                             return
                         }
                         else -> mutableState.value = ModeState.Switching(mode)

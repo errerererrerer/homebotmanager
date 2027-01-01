@@ -9,13 +9,14 @@ import sys
 
 from .app import serve
 from .audit import write_audit
-from .config import Settings, load_settings
+from .config import BotConfig, Settings, load_settings
 from .decision_check import InvalidDecision, load_verified_decision
 from .doctor import check_settings
 from .pairing import create_pairing_code
 from .service_unit import create_service_unit
 from .store import delete_phone
-from .setup_config import _absolute_path, init_config, next_commands
+from .setup_config import _absolute_path, next_commands
+from .setup_config import NO_READY_BOTS_MESSAGE, SkippedBot, discover_bots, init_config_report
 
 
 def _add_config_argument(parser: argparse.ArgumentParser) -> None:
@@ -37,6 +38,8 @@ def _build_parser() -> argparse.ArgumentParser:
     init_parser.add_argument("--state-dir", type=Path, default=Path("~/.local/share/roost"))
     init_parser.add_argument("--config", type=Path, default=Path("~/.config/roost/roost.toml"))
     init_parser.add_argument("--port", type=int, default=8650)
+    bots_parser = subparsers.add_parser("bots", help="List ready and skipped bots")
+    bots_parser.add_argument("--bots-dir", required=True, type=Path, help="Directory containing bot env files")
     check_parser = subparsers.add_parser("check", help="Check settings and environment")
     _add_config_argument(check_parser)
     service_parser = subparsers.add_parser("service", help="Create a systemd user service")
@@ -105,19 +108,37 @@ def _service_command(config_path: Path) -> int:
     return 0
 
 
+def _print_bot_report(bots: list[BotConfig], skipped: list[SkippedBot], heading: str) -> int:
+    """Print a bot report and return one when no ready bot exists."""
+    lines = [heading] if bots else []
+    lines.extend(
+        f"{'Hermes' if bot.name == 'default' and bot.label == 'Hermes' else bot.name}: {bot.port}" for bot in bots
+    )
+    if skipped:
+        lines += ["Skipped bots:"] + [f"{bot.name}: {bot.reason}" for bot in skipped]
+    lines += [NO_READY_BOTS_MESSAGE] if not bots else []
+    print("\n".join(lines))
+    return int(not bots)
+
+
+def _bots_command(args: argparse.Namespace) -> int:
+    """List discovered bots without loading or creating a configuration."""
+    bots, skipped = discover_bots(_absolute_path(args.bots_dir))
+    return _print_bot_report(bots, skipped, "Ready bots:")
+
+
 def _init_command(args: argparse.Namespace) -> int:
     """Create initial settings and print secret-free next commands."""
     try:
-        config_path, bots = init_config(args.bots_dir, args.state_dir, args.config, args.port)
+        config_path, bots, skipped = init_config_report(args.bots_dir, args.state_dir, args.config, args.port)
     except FileExistsError:
         print(f"Configuration file already exists: {args.config}", file=sys.stderr)
         return 1
     except (OSError, RuntimeError, ValueError) as exc:
         print(f"Initialization error: {exc}", file=sys.stderr)
         return 1
-    print("Found bots:")
-    for bot in bots:
-        print(f"{bot.name}: {bot.port}")
+    if _print_bot_report(bots, skipped, "Found bots:"):
+        return 1
     print(f"Configuration: {config_path}")
     print("Next commands:")
     for command in next_commands(config_path):
@@ -145,6 +166,8 @@ def _run_loaded_command(settings: Settings, args: argparse.Namespace) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the requested command and return a process exit status."""
     args = _build_parser().parse_args(argv)
+    if args.command == "bots":
+        return _bots_command(args)
     args.config = _absolute_path(args.config)
     if args.command == "init":
         return _init_command(args)

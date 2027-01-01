@@ -26,6 +26,7 @@ class ModelConfig:
     command: tuple[str, ...]
     running_bots: tuple[str, ...] = ()
     stopped_bots: tuple[str, ...] = ()
+    model: str | None = None
 
 
 DEFAULT_BOTS: tuple[BotConfig, ...] = tuple(
@@ -105,7 +106,7 @@ def _validate_bots(raw_bots: object) -> tuple[BotConfig, ...]:
     return tuple(configs)
 
 
-_MODEL_FIELDS = frozenset(("id", "label", "service", "command", "running_bots", "stopped_bots"))
+_MODEL_FIELDS = frozenset(("id", "label", "service", "command", "running_bots", "stopped_bots", "model"))
 _SERVICE_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}")
 _MODELS_ERROR = "Invalid models configuration"
 
@@ -153,6 +154,10 @@ def _validate_models(raw_models: object, bots: tuple[BotConfig, ...]) -> tuple[M
         if not isinstance(service, str) or _SERVICE_PATTERN.fullmatch(service) is None:
             raise ValueError(_MODELS_ERROR)
 
+        model = item.get("model")
+        if "model" in item and (not isinstance(model, str) or not model.strip()):
+            raise ValueError(_MODELS_ERROR)
+
         command = _validate_command(item["command"])
         running_bots = _validate_bot_requirements(item.get("running_bots", []), bot_names)
         stopped_bots = _validate_bot_requirements(item.get("stopped_bots", []), bot_names)
@@ -167,6 +172,7 @@ def _validate_models(raw_models: object, bots: tuple[BotConfig, ...]) -> tuple[M
                 command=command,
                 running_bots=running_bots,
                 stopped_bots=stopped_bots,
+                model=cast(str | None, model),
             )
         )
     return tuple(configs)

@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from types import SimpleNamespace
 from pathlib import Path
 
+from .bot_paths import bot_database
 from .config import Settings
 from .response_sources import BotRows, build_turns, match_requests, read_bot_rows, read_model_requests
 from .response_stats import ResponseStore, _dedup_key, _float, _integer
@@ -162,7 +163,7 @@ class ResponseCollector:
 
     def _collect_bot(self, bot: str, now: float) -> None:
         try:
-            database = self.settings.bots_dir / bot / "state.db"
+            database = bot_database(self.settings.bots_dir, bot)
             signature = (_file_signature(database), _file_signature(database.with_name("state.db-wal")))
             continuing = bot in self._source.full
             if not continuing and bot in self._source.signatures and self._source.signatures[bot] == signature:

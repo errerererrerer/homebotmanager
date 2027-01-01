@@ -12,6 +12,10 @@ fail() {
     exit 1
 }
 
+if [ ! -f "$config" ] && [ -z "${1:-}" ] && [ ! -t 0 ]; then
+    fail "Directory with your bots is required when no terminal is available."
+fi
+
 command -v systemctl >/dev/null || fail "systemd is required"
 command -v python3 >/dev/null || fail "Python 3.12 or newer is required"
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' || fail "Python 3.12 or newer is required"
@@ -25,10 +29,25 @@ fi
 if [ ! -f "$config" ]; then
     bots_dir="${1:-}"
     if [ -z "$bots_dir" ]; then
-        read -rp "Directory with your bots: " bots_dir
+        default_bots_dir="${HERMES_HOME:-}"
+        [ -n "$default_bots_dir" ] || [ ! -d "$HOME/.hermes" ] || default_bots_dir="$HOME/.hermes"
+        prompt="Directory with your bots"
+        [ -z "$default_bots_dir" ] || prompt="$prompt [$default_bots_dir]"
+        while true; do
+            read -rp "$prompt: " bots_dir
+            bots_dir="${bots_dir:-$default_bots_dir}"
+            if [ -z "$bots_dir" ]; then echo "Error: directory with your bots cannot be empty." >&2; continue; fi
+            bots_dir="${bots_dir/#\~/$HOME}"
+            if .venv/bin/python -m roost bots --bots-dir "$bots_dir"; then
+                read -rp "Use these bots? [Y/n] " answer
+                [[ "$answer" =~ ^[Nn] ]] || { .venv/bin/python -m roost init --bots-dir "$bots_dir" >/dev/null; break; }
+            fi
+        done
+    else
+        bots_dir="${bots_dir/#\~/$HOME}"
+        .venv/bin/python -m roost bots --bots-dir "$bots_dir" || fail "No ready bots. Set API_SERVER_ENABLED=true and API_SERVER_KEY in the bot .env; use different API_SERVER_PORT values for multiple bots."
+        .venv/bin/python -m roost init --bots-dir "$bots_dir" >/dev/null
     fi
-    bots_dir="${bots_dir/#\~/$HOME}"
-    .venv/bin/python -m roost init --bots-dir "$bots_dir" >/dev/null
 fi
 [ -f "$unit" ] || .venv/bin/python -m roost service --config "$config" >/dev/null
 

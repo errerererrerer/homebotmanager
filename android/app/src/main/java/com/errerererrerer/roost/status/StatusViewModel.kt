@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.errerererrerer.roost.http.ApiResult
 import com.errerererrerer.roost.home.HomeTab
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -58,7 +59,7 @@ class StatusViewModel(
     }
 
     fun refresh() {
-        viewModelScope.launch { refreshOnce() }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { refreshOnce() }
     }
 
     suspend fun watch(intervalMillis: Long = 15_000) {

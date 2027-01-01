@@ -31,6 +31,7 @@ fun StatusScreen(
     viewModel: StatusViewModel,
     onPairAgain: () -> Unit,
     onOpenHistory: () -> Unit,
+    modeCard: @Composable (currentMode: String, models: List<ModelInfo>, readOnly: Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -98,6 +99,16 @@ fun StatusScreen(
                                 }
                                 BotRow(bot)
                             }
+                        }
+                    }
+                }
+            }
+            if (status.models.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionTitle(text = stringResource(R.string.status_models))
+                        RoostCard(modifier = Modifier.fillMaxWidth()) {
+                            modeCard(status.mode, status.models, true)
                         }
                     }
                 }

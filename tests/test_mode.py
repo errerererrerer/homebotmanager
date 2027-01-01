@@ -21,8 +21,10 @@ from httpx import Response
 
 from roost.app import create_app
 from roost.config import BotConfig, ModelConfig, Settings
-from roost.jobs import JobManager
+from roost.jobs import JobFailure, JobManager
 from roost.mode import ModeSwitcher, mode_command
+from roost.model_discovery import DetectedModel
+from roost.model_switch import ModelSwitchService, SwitchPlan
 from roost.status import CommandRunner
 from roost.security import (
     DEVICE_HEADER,
@@ -114,7 +116,12 @@ def _mode_signed_headers(
     }
 
 
-def _mode_app(tmp_path: Path, runner: Mock, models: tuple[ModelConfig, ...]) -> FastAPI:
+def _mode_app(
+    tmp_path: Path,
+    runner: Mock,
+    models: tuple[ModelConfig, ...],
+    switch_service: ModelSwitchService | None = None,
+) -> FastAPI:
     """Compose an isolated application with an injected command runner."""
     state_dir = tmp_path / "state"
     state_dir.mkdir(exist_ok=True)
@@ -126,8 +133,12 @@ def _mode_app(tmp_path: Path, runner: Mock, models: tuple[ModelConfig, ...]) -> 
         bots=_BOTS,
         models=models,
     )
+    opener = Mock(side_effect=OSError("offline"))
     with patch("roost.app.subprocess.run", new=runner):
-        return create_app(settings)
+        if switch_service is None:
+            return create_app(settings, opener=opener)
+        with patch("roost.app.ModelSwitchService", return_value=switch_service):
+            return create_app(settings, opener=opener)
 
 
 def _blocked_mode_runner() -> tuple[Mock, threading.Event, threading.Event]:
@@ -149,12 +160,22 @@ def _custom_model(command: tuple[str, ...] = ("/bin/custom", "--flag")) -> Model
     return ModelConfig(id="custom", label="Custom", service="custom.service", command=command)
 
 
-def _mode_switcher(tmp_path: Path, runner: CommandRunner, jobs: JobManager | None = None) -> tuple[ModeSwitcher, Path]:
+def _detected_target() -> DetectedModel:
+    """Build one detected target whose identifier contains a slash."""
+    return DetectedModel("basalt/live/model", "Basalt", "live/model", "http://127.0.0.1:8090", True, 65536)
+
+
+def _mode_switcher(
+    tmp_path: Path,
+    runner: CommandRunner,
+    jobs: JobManager | None = None,
+    switch_service: ModelSwitchService | None = None,
+) -> tuple[ModeSwitcher, Path]:
     """Create a switcher with an isolated state directory."""
     state_dir = tmp_path / "state"
     state_dir.mkdir()
     manager = jobs if jobs is not None else JobManager()
-    return ModeSwitcher(manager, state_dir, runner), state_dir
+    return ModeSwitcher(manager, state_dir, runner, switch_service=switch_service), state_dir
 
 
 def _post_mode_request(app: FastAPI, payload: dict[str, str] | bytes, device_id: str = "phone") -> Response:
@@ -479,3 +500,120 @@ def test_missing_custom_command_fails_and_allows_retry(tmp_path: Path) -> None:
 
     assert _wait_for_mode_result(switcher, "phone", second_id) == {"status": "done"}
     assert run.call_count == 2
+
+
+def test_switcher_runs_detected_plan_without_script(tmp_path: Path) -> None:
+    """A detected identifier runs only its service plan and keeps the output file."""
+    target = _detected_target()
+    plan = SwitchPlan(command=None, target=target, previous=None)
+    service = Mock()
+    service.resolve.return_value = plan
+    runner = Mock()
+    switcher, state_dir = _mode_switcher(tmp_path, runner, switch_service=service)
+
+    job_id = switcher.start(target.id, "phone", models=_MODE_MODELS)
+
+    assert _wait_for_mode_result(switcher, "phone", job_id) == {"status": "done"}
+    service.resolve.assert_called_once_with(target.id, _MODE_MODELS)
+    service.run.assert_called_once_with(plan)
+    runner.assert_not_called()
+    assert (state_dir / "mode-output.log").exists()
+
+
+def test_switcher_script_plan_runs_service_before_exact_command(tmp_path: Path) -> None:
+    """A script plan performs service work before the unchanged argument vector."""
+    events: list[str] = []
+    plan = SwitchPlan(command=("/bin/first", "--flag"), target=None, previous=None)
+    service = Mock()
+    service.resolve.return_value = plan
+    service.run.side_effect = lambda _plan: events.append("service")
+
+    def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Record the script after the service and return success."""
+        events.append("script")
+        assert command == ["/bin/first", "--flag"]
+        return subprocess.CompletedProcess(args=command, returncode=0)
+
+    runner = Mock(side_effect=run)
+    switcher, _ = _mode_switcher(tmp_path, runner, switch_service=service)
+
+    job_id = switcher.start("first", "phone", models=_MODE_MODELS)
+
+    assert _wait_for_mode_result(switcher, "phone", job_id) == {"status": "done"}
+    assert events == ["service", "script"]
+    service.resolve.assert_called_once_with("first", _MODE_MODELS)
+    service.run.assert_called_once_with(plan)
+    assert runner.call_args.args == (["/bin/first", "--flag"],)
+
+
+def test_mode_detected_failure_is_visible_and_releases_busy(tmp_path: Path) -> None:
+    """A service failure keeps its public fields and permits a later switch."""
+    target = _detected_target()
+    plan = SwitchPlan(command=None, target=target, previous=None)
+    service = Mock()
+    service.resolve.return_value = plan
+    service.run.side_effect = JobFailure("test failed", "previous model restored")
+    runner = Mock()
+    app = _mode_app(tmp_path, runner, _MODE_MODELS, switch_service=service)
+
+    response = _post_mode(app, {"mode": target.id})
+
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    assert _wait_for_http_mode(app, job_id) == {
+        "status": "failed",
+        "detail": "test failed",
+        "reason": "previous model restored",
+    }
+    service.run.side_effect = None
+    retry = _post_mode(app, {"mode": target.id})
+    assert retry.status_code == 202
+    assert _wait_for_http_mode(app, retry.json()["job_id"]) == {"status": "done"}
+    runner.assert_not_called()
+
+
+def test_mode_unknown_detected_id_has_no_audit_or_job(tmp_path: Path) -> None:
+    """An unresolved identifier is rejected before audit, output or submission."""
+    service = Mock()
+    service.resolve.side_effect = ValueError("invalid mode")
+    runner = Mock()
+    with patch("roost.app.write_audit") as audit:
+        app = _mode_app(tmp_path, runner, _MODE_MODELS, switch_service=service)
+        response = _post_mode(app, {"mode": "unknown/detected"})
+
+    assert (response.status_code, response.json()) == (422, {"detail": "invalid request"})
+    audit.assert_not_called()
+    service.run.assert_not_called()
+    runner.assert_not_called()
+    assert not (tmp_path / "state" / "mode-output.log").exists()
+
+
+def test_concurrent_detected_posts_have_one_202_and_one_409(tmp_path: Path) -> None:
+    """A blocked detected-model run shares the existing busy exclusion."""
+    target = _detected_target()
+    plan = SwitchPlan(command=None, target=target, previous=None)
+    started, release = threading.Event(), threading.Event()
+    service = Mock()
+    service.resolve.return_value = plan
+
+    def run(_plan: SwitchPlan) -> None:
+        """Hold the detected-model worker until the test releases it."""
+        started.set()
+        assert release.wait(timeout=2) is True
+
+    service.run.side_effect = run
+    runner = Mock()
+    app = _mode_app(tmp_path, runner, _MODE_MODELS, switch_service=service)
+    with patch("roost.app.verify_request"), ThreadPoolExecutor(max_workers=1) as executor:
+        first_future = executor.submit(_post_mode_request, app, {"mode": target.id})
+        try:
+            assert started.wait(timeout=2) is True
+            second = _post_mode_request(app, {"mode": target.id})
+            assert (second.status_code, second.json()) == (409, {"detail": "switch already running"})
+        finally:
+            release.set()
+        first = first_future.result(timeout=2)
+
+    assert first.status_code == 202
+    assert _wait_for_http_mode(app, first.json()["job_id"]) == {"status": "done"}
+    runner.assert_not_called()

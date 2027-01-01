@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from .bot_paths import bot_env_path, read_env
 from .config import DEFAULT_BOTS, BotConfig
 
 
@@ -30,19 +31,6 @@ class Bot:
     name: str
     port: int
     api_key: str = field(repr=False)
-
-
-def _read_api_key(path: Path) -> str:
-    """Read API_SERVER_KEY once, returning an empty key on any read failure."""
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeError):
-        return ""
-    for line in lines:
-        name, separator, value = line.partition("=")
-        if separator and name.strip() == "API_SERVER_KEY":
-            return value.strip()
-    return ""
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -111,7 +99,7 @@ class BotRegistry:
             bot.name: Bot(
                 name=bot.name,
                 port=bot.port,
-                api_key=_read_api_key(Path(bots_dir) / f"{bot.name}.env"),
+                api_key=read_env(bot_env_path(bots_dir, bot.name), {"API_SERVER_KEY"}).get("API_SERVER_KEY", ""),
             )
             for bot in bots
         }

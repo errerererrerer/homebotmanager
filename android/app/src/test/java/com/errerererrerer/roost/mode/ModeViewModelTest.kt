@@ -98,6 +98,21 @@ class ModeViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
     }
 
+    private suspend fun TestScope.failedJobState(body: String): ModeState {
+        useModeTestMain()
+        val transport = ModeTestTransport()
+        transport.responses += ApiResult.Success("{\"job_id\":\"$jobId\"}")
+        transport.responses += ApiResult.Success(body)
+        val keys = createModeKeys()
+        val viewModel = ModeViewModel(
+            makeModeClient(keys, transport, StandardTestDispatcher(testScheduler))
+        )
+
+        viewModel.switchTo("mistral") { signature -> UnlockResult.Unlocked(signature) }
+        advanceUntilIdle()
+        return viewModel.state.value
+    }
+
     @After
     fun resetModeMainDispatcher() {
         Dispatchers.resetMain()
@@ -278,6 +293,88 @@ class ModeViewModelTest {
     }
 
     @Test
+    fun knownFailureDetailsMapToSpecificErrors() {
+        val cases = listOf(
+            "bots busy" to ModeError.BOTS_BUSY,
+            "bot settings not supported" to ModeError.BOT_SETTINGS_NOT_SUPPORTED,
+            "context too small" to ModeError.CONTEXT_TOO_SMALL,
+            "unload failed" to ModeError.UNLOAD_FAILED,
+            "load failed" to ModeError.LOAD_FAILED,
+            "test failed" to ModeError.TEST_FAILED,
+            "bot settings not saved" to ModeError.BOT_SETTINGS_NOT_SAVED
+        )
+
+        cases.forEach { (detail, error) ->
+            assertEquals(ModeState.Failed(error), modeFailure(detail, null))
+        }
+    }
+
+    @Test
+    fun knownFailuresMapRestoreAndPreserveRawReason() {
+        assertEquals(
+            ModeState.Failed(
+                ModeError.BOTS_BUSY,
+                "previous model restored",
+                ModeRestore.RESTORED
+            ),
+            modeFailure("bots busy", "previous model restored")
+        )
+        assertEquals(
+            ModeState.Failed(
+                ModeError.LOAD_FAILED,
+                "previous model not restored",
+                ModeRestore.NOT_RESTORED
+            ),
+            modeFailure("load failed", "previous model not restored")
+        )
+        assertEquals(
+            ModeState.Failed(ModeError.TEST_FAILED, "raw reason"),
+            modeFailure("test failed", "raw reason")
+        )
+    }
+
+    @Test
+    fun unknownFailureDetailsKeepScriptFallback() {
+        assertEquals(
+            ModeState.Failed(ModeError.SCRIPT, "output"),
+            modeFailure("script failed", "output")
+        )
+        assertEquals(
+            ModeState.Failed(ModeError.SCRIPT, "script failed"),
+            modeFailure("script failed", null)
+        )
+        assertEquals(
+            ModeState.Failed(ModeError.SCRIPT, "future output"),
+            modeFailure("future failure", "future output")
+        )
+        assertEquals(ModeState.Failed(ModeError.SCRIPT), modeFailure(null, null))
+        assertEquals(
+            ModeState.Failed(ModeError.SCRIPT, "raw output"),
+            modeFailure(null, "raw output")
+        )
+        assertEquals(
+            ModeState.Failed(ModeError.SCRIPT, "previous model restored"),
+            modeFailure("future failure", "previous model restored")
+        )
+    }
+
+    @Test
+    fun pollingUsesDetailForKnownFailureAndRestore() = runTest {
+        val state = failedJobState(
+            "{\"status\":\"failed\",\"detail\":\"bots busy\",\"reason\":\"previous model restored\"}"
+        )
+
+        assertEquals(
+            ModeState.Failed(
+                ModeError.BOTS_BUSY,
+                "previous model restored",
+                ModeRestore.RESTORED
+            ),
+            state
+        )
+    }
+
+    @Test
     fun failedJobUsesReasonThenDetail() = runTest {
         useModeTestMain()
         val cases = listOf(
@@ -352,8 +449,25 @@ class ModeViewModelTest {
         if (File("src/main/res/values-pl").exists()) {
             directories += "values-pl"
         }
+        val requiredKeys = listOf(
+            "model_loaded",
+            "model_on_disk",
+            "model_used_by_bots",
+            "mode_previous_restored",
+            "mode_previous_not_restored",
+            "mode_error_bots_busy",
+            "mode_error_bot_settings_not_supported",
+            "mode_error_context_too_small",
+            "mode_error_unload_failed",
+            "mode_error_load_failed",
+            "mode_error_test_failed",
+            "mode_error_bot_settings_not_saved"
+        )
         directories.forEach { directory ->
             val text = File("src/main/res/$directory/strings.xml").readText()
+            requiredKeys.forEach { key ->
+                assertEquals(true, text.contains("<string name=\"$key\">"))
+            }
             assertEquals(true, text.contains("<string name=\"model_active\">"))
             assertEquals(true, text.contains("<string name=\"model_inactive\">"))
             assertEquals(true, text.contains("<string name=\"model_unknown\">"))

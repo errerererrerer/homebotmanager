@@ -565,3 +565,36 @@ def test_invalid_model_commands(config_path: Path, command: str) -> None:
 def test_invalid_model_identities_and_bot_references(config_path: Path, raw_models: str) -> None:
     """Duplicate ids and bot requirements outside the configured bot list are refused."""
     _assert_invalid_models(config_path, raw_models)
+
+
+def test_model_config_model_defaults_to_none(config_path: Path) -> None:
+    """An omitted optional model name preserves the existing model configuration."""
+    _append_bots(
+        config_path,
+        '[[models]]\nid = "one"\nservice = "svc"\ncommand = ["/bin/true"]\n',
+    )
+
+    assert load_settings(config_path).models[0].model is None
+
+
+def test_model_config_model_preserves_program_name(config_path: Path) -> None:
+    """A configured model name keeps its slash and exact text."""
+    _append_bots(
+        config_path,
+        '[[models]]\nid = "one"\nservice = "svc"\ncommand = ["/bin/true"]\nmodel = "org/model"\n',
+    )
+
+    assert load_settings(config_path).models[0].model == "org/model"
+
+
+@pytest.mark.parametrize("raw_model", ["1", "true", '""', '"   "'])
+def test_model_config_model_rejects_invalid_values(config_path: Path, raw_model: str) -> None:
+    """A present model name must be nonempty text rather than another TOML type."""
+    _append_bots(
+        config_path,
+        f'[[models]]\nid = "one"\nservice = "svc"\ncommand = ["/bin/true"]\nmodel = {raw_model}\n',
+    )
+
+    with pytest.raises(ValueError) as exc_info:
+        load_settings(config_path)
+    assert str(exc_info.value) == "Invalid models configuration"

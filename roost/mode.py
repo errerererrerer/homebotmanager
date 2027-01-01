@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from .config import ModelConfig
 from .jobs import JobFailure, JobManager
 from .audit import AuditWriter
+from .model_switch import ModelSwitchService, SwitchPlan
 from .security import DEVICE_HEADER
 from .status import CommandRunner
 
@@ -57,12 +58,14 @@ class ModeSwitcher:
         state_dir: Path,
         runner: CommandRunner,
         audit: AuditWriter | None = None,
+        switch_service: ModelSwitchService | None = None,
     ) -> None:
         """Store injected dependencies and the per-switcher busy state."""
         self._jobs = jobs
         self._state_dir = state_dir
         self._runner = runner
         self._audit = audit
+        self._switch_service = switch_service
         self._lock = threading.Lock()
         self._busy = False
 
@@ -71,18 +74,21 @@ class ModeSwitcher:
         with self._lock:
             self._busy = False
 
-    def _run(self, command: list[str], output: TextIO) -> dict[str, object]:
-        """Run one script and close its output before releasing busy state."""
+    def _run(self, plan: SwitchPlan, output: TextIO) -> dict[str, object]:
+        """Run one resolved plan and close its output before releasing busy state."""
         try:
-            completed = self._runner(
-                command,
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-            if completed.returncode != 0:
-                raise JobFailure("script failed", _output_reason(output))
+            if self._switch_service is not None:
+                self._switch_service.run(plan)
+            if plan.command is not None:
+                completed = self._runner(
+                    list(plan.command),
+                    stdin=subprocess.DEVNULL,
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+                if completed.returncode != 0:
+                    raise JobFailure("script failed", _output_reason(output))
             return {}
         finally:
             try:
@@ -97,7 +103,11 @@ class ModeSwitcher:
         models: tuple[ModelConfig, ...],
     ) -> str:
         """Open the output file and submit one owned switching worker."""
-        command = mode_command(mode, models)
+        if self._switch_service is None:
+            command = mode_command(mode, models)
+            plan = SwitchPlan(command=tuple(command), target=None, previous=None)
+        else:
+            plan = self._switch_service.resolve(mode, models)
         with self._lock:
             if self._busy:
                 raise HTTPException(status_code=409, detail="switch already running")
@@ -109,7 +119,7 @@ class ModeSwitcher:
             if self._audit is not None:
                 self._audit(device_id, "mode", mode, "requested")
             output = _open_output(self._state_dir / "mode-output.log")
-            job_id = self._jobs.submit(device_id, lambda: self._run(command, output))
+            job_id = self._jobs.submit(device_id, lambda: self._run(plan, output))
             submitted = True
             return job_id
         finally:

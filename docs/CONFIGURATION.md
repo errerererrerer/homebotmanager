@@ -2,7 +2,7 @@
 
 ## Server configuration
 
-To use the full example, copy `roost/settings.example.toml` to `~/.config/roost/roost.toml` outside the repository and replace the placeholder directories with absolute paths. The `init` command creates a configuration automatically. Except for `init`, PC commands require `--config`; the server has no default configuration path.
+To use the full example, copy `roost/settings.example.toml` to `~/.config/roost/roost.toml` outside the repository and replace the placeholder directories with absolute paths. The `init` command creates a configuration automatically. Except for `init` and `bots`, PC commands require `--config`; the server has no default configuration path.
 
 Missing required fields, invalid values or types, missing files, and relative paths are rejected with a configuration error.
 
@@ -68,8 +68,21 @@ stopped_bots = ["bot-two"]
 | `[[models]].command` | Yes | None | Argument vector without a shell; its first item must be an absolute executable path. |
 | `[[models]].running_bots` | No | `[]` | Bots that must be running for this model. |
 | `[[models]].stopped_bots` | No | `[]` | Bots that must be stopped for this model. |
+| `[[models]].model` | No | Not set | Optional non-empty model name in the program; links this `[[models]]` entry to a detected Basalt or llama-server model. |
 
 Omitting `bots` uses the built-in defaults. Omitting `models` or using `models = []` disables model switching, and `approvals = false` hides the approval queue and its app controls.
+
+With separate files, `bots_dir` contains `<name>.env` and a matching `<name>/` directory for each bot. With the Hermes layout, the `default` bot uses `.env`, `config.yaml` and `state.db` directly in the Hermes root, and each profile uses the same files in `profiles/<name>/`.
+
+Run `.venv/bin/python -m roost bots --bots-dir /absolute/path/to/bots` to read and list ready and skipped bots, including the reason for each skip. It does not write configuration, does not require `--config`, and returns exit status 1 when no ready bot is found.
+
+The optional `[[models]].model` field is not set by default. When present, it must be a non-empty model name in the program and links the entry to a detected Basalt or llama-server model. For example, `model = "my-model"` selects that detected name.
+
+On every `GET /v1/status`, Roost scans in parallel with a 1 s timeout per request. It checks a non-empty `model_url` first, then `http://127.0.0.1:8090` and `http://127.0.0.1:11434`, without duplicates and without Roost's own port. Ollama uses `GET /api/version`, `GET /api/tags` and `GET /api/ps`; Basalt and llama-server use `GET /v1/models`. Detected identifiers are `basalt/<name>`, `ollama/<name>` and `llama-server/<name>`.
+
+Safe switching requires supported bot settings files. If a bot settings file contains `provider`, it must have the value `custom`, as in `provider: custom`; omitting `provider` is allowed and is not an additional requirement. The model context must be at least 64 000 tokens. For Ollama, the context comes from `OLLAMA_CONTEXT_LENGTH` or `num_ctx` in the Modelfile and must be visible in the scan as at least 64 000. Unsupported bot settings files are not changed.
+
+Roost writes previous settings in `state_dir` as `<name>.config.yaml.bak`; the directory has mode `0700` and copies have mode `0600`. The update is transactional, and on error, previous files are restored. After a switching error, the server tries to restore the previous model and reports whether that succeeded.
 
 ## Running the server
 

@@ -43,6 +43,7 @@ import com.errerererrerer.roost.notices.NoticeTarget
 import com.errerererrerer.roost.pairing.Pairing
 import com.errerererrerer.roost.security.ApprovalPrompt
 import com.errerererrerer.roost.status.BotEntry
+import com.errerererrerer.roost.status.ModelInfo
 import com.errerererrerer.roost.status.PlanHistoryScreen
 import com.errerererrerer.roost.status.StatusScreen
 import com.errerererrerer.roost.status.StatusState
@@ -274,6 +275,22 @@ private fun HomeContent(
     ) {
         selectedBot.value = null
     }
+    val modeCard: @Composable (currentMode: String, models: List<ModelInfo>, readOnly: Boolean) -> Unit =
+        { currentMode, models, readOnly ->
+            ModeCard(
+                state = modeState,
+                currentMode = currentMode,
+                models = models,
+                targetMode = requestedMode.value,
+                onSwitch = { mode ->
+                    requestedMode.value = mode
+                    showModeDialog.value = true
+                },
+                onDismiss = modeViewModel::dismiss,
+                readOnly = readOnly,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     Column(modifier = modifier.fillMaxSize()) {
         if (showSettings.value) {
             SettingsScreen(
@@ -284,20 +301,8 @@ private fun HomeContent(
                 onAppearanceChange = onAppearanceChange,
                 noticeStore = container.noticeStore,
                 statusState = statusState,
-                modeCard = { currentMode, models ->
-                    ModeCard(
-                        state = modeState,
-                        currentMode = currentMode,
-                        models = models,
-                        targetMode = requestedMode.value,
-                        onSwitch = { mode ->
-                            requestedMode.value = mode
-                            showModeDialog.value = true
-                        },
-                        onDismiss = modeViewModel::dismiss,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                },
+                onScan = statusViewModel::refresh,
+                modeCard = modeCard,
                 modeDialogOpen = showModeDialog.value,
                 onBack = { showSettings.value = false },
                 onUnpair = onUnpair,
@@ -337,6 +342,7 @@ private fun HomeContent(
                 viewModel = statusViewModel,
                 onPairAgain = onUnpair,
                 onOpenHistory = { showHistory.value = true },
+                modeCard = modeCard,
                 modifier = Modifier.weight(1f)
             )
         } else if (!showSettings.value && !showHistory.value && displayedTab == HomeTab.CHAT) {

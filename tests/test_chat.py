@@ -90,7 +90,11 @@ def _get_chat(app: FastAPI, bot: str, job_id: str, device_id: str = "phone") -> 
 
 def _get_status(app: FastAPI) -> Response:
     """Get the composed status endpoint with authentication isolated."""
-    with patch("roost.app.verify_request"), TestClient(app) as client:
+    with (
+        patch("roost.app.verify_request"),
+        patch("roost.status.discover_models", return_value=()),
+        TestClient(app) as client,
+    ):
         return client.get("/v1/status", headers={DEVICE_HEADER: "phone"})
 
 

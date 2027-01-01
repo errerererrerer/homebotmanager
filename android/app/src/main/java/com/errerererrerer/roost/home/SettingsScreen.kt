@@ -45,6 +45,7 @@ import com.errerererrerer.roost.theme.AppearanceManager
 import com.errerererrerer.roost.theme.AppearanceOption
 import com.errerererrerer.roost.theme.AppearanceSelector
 import com.errerererrerer.roost.theme.RoostCard
+import com.errerererrerer.roost.theme.SecondaryButton
 import com.errerererrerer.roost.theme.SectionTitle
 
 @Composable
@@ -56,7 +57,8 @@ fun SettingsScreen(
     onAppearanceChange: (AppearanceOption) -> Unit,
     noticeStore: NoticeStore,
     statusState: StatusState,
-    modeCard: @Composable (currentMode: String, models: List<ModelInfo>) -> Unit,
+    onScan: () -> Unit,
+    modeCard: @Composable (currentMode: String, models: List<ModelInfo>, readOnly: Boolean) -> Unit,
     modeDialogOpen: Boolean,
     onBack: () -> Unit,
     onUnpair: () -> Unit,
@@ -106,16 +108,26 @@ fun SettingsScreen(
                 NoticeCard(store = noticeStore, modifier = Modifier.fillMaxWidth())
             }
             val status = statusState.status
-            if (status != null && status.models.isNotEmpty()) {
+            if (status != null) {
                 SectionTitle(text = stringResource(R.string.mode_title))
                 RoostCard(modifier = Modifier.fillMaxWidth()) {
-                    if (status.mode == "mixed") {
-                        Text(
-                            text = stringResource(R.string.model_mixed),
-                            style = MaterialTheme.typography.titleMedium
+                    if (status.models.isEmpty()) {
+                        Text(text = stringResource(R.string.model_empty))
+                        SecondaryButton(
+                            text = stringResource(R.string.model_scan),
+                            onClick = onScan,
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !statusState.loading
                         )
+                    } else {
+                        if (status.mode == "mixed") {
+                            Text(
+                                text = stringResource(R.string.model_mixed),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                        modeCard(status.mode, status.models, false)
                     }
-                    modeCard(status.mode, status.models)
                 }
             }
             SectionTitle(text = stringResource(R.string.settings_phone))

@@ -8,7 +8,7 @@
 | `GET` | `/v1/status` | Read the model, services, bots, queue, and dispatcher state. |
 | `GET` | /v1/status/history | Read finished and rejected plan orders with `before` and `limit` pagination. |
 | `GET` | `/v1/usage` | Read token totals for today, the last 7 days, the last 30 days and since the beginning, plus CPU, memory, NVIDIA and AMD GPU cards, CPU temperature and optional whole-computer power usage. |
-| `POST` | `/v1/mode` | Start an asynchronous switch to a configured model ID. |
+| `POST` | `/v1/mode` | Start an asynchronous switch to a configured or detected model ID. |
 | `GET` | `/v1/mode/{job_id}` | Read model-switch progress and result. |
 | `POST` | `/v1/chat/{bot}` | Start an asynchronous conversation with a bot. The optional `message_id` (32 lowercase hexadecimal characters) prevents duplicate sending. |
 | `GET` | `/v1/chat/{bot}/{job_id}` | Read conversation progress, text, or failure detail. |
@@ -39,5 +39,9 @@ The `gpus` list contains every NVIDIA card read with `nvidia-smi` and every AMD 
 `/v1/usage` also returns optional top-level `uptime_seconds`, read from the first whitespace-separated number in `/proc/uptime` and converted to whole seconds by truncating the fraction. Missing, unreadable or invalid content, negative values and non-finite values produce `uptime_seconds: null`; zero is returned as `0`. The Usage tab shows a PC uptime row in days, hours and minutes when this field is present; the row is hidden for `null`, while zero shows `0` minutes. The optional status and usage fields have null defaults, so an older server response keeps the existing view without errors.
 
 `/v1/usage` also returns `model_speed` with `state`, `output_per_s`, `input_per_s` and `program`. When `model_url` is empty, the entire `model_speed` field is `null`. If the model server does not answer, `state` is `null`. The state is `idle`, `reading`, `writing` or `loaded`, describing whether the model is idle, reading a prompt, writing tokens or loaded in Ollama. It works with model servers that provide `GET /slots`, such as `llama-server`, and with Ollama. The `program` field identifies Basalt, `llama-server` or Ollama when recognized. Ollama does not report current token speeds; when a model is loaded, both speed fields are `null`.
+
+`GET /v1/status` returns a `models` list containing configured and detected entries. Each entry has `id`, `label`, `state`, `program` and `loaded`. `program` is `Basalt`, `Ollama`, `llama-server` or `null`; `loaded` is `true`, `false` or `null`. The `mode` field contains the detected model ID used by the bots or the legacy `current_mode` result, including `mixed`. The response does not contain model addresses, paths or context.
+
+`POST /v1/mode` accepts `mode` equal to a detected identifier `basalt/<name>`, `ollama/<name>` or `llama-server/<name>`, or the `id` of a `[[models]]` entry as before. `GET /v1/mode/{job_id}` returns the job result. For a failed job, `detail` can be `bots busy`, `bot settings not supported`, `context too small`, `unload failed`, `load failed`, `test failed` or `bot settings not saved`; the legacy script result remains `script failed`. The `reason` key is absent when the error occurs before the model is started. After startup, it is `previous model restored` or `previous model not restored`; for a script, it contains at most the last 4000 characters of its result. During detected model switching, `detail` and `reason` contain no secrets, addresses or model response content.
 
 [Back to README](../README.md)

@@ -210,7 +210,7 @@ def test_mode_audit_failure_is_safe_and_precedes_the_retry(tmp_path: Path) -> No
         patch("roost.app.subprocess.run", new=runner),
         patch("roost.app.write_audit", new=audit),
     ):
-        app = create_app(_settings(tmp_path))
+        app = create_app(_settings(tmp_path), opener=Mock(side_effect=OSError("offline")))
         first = _post(app, "/v1/mode", {"mode": "first"})
         assert (first.status_code, first.json()) == (500, {"detail": "internal error"})
         assert "private audit detail" not in first.text

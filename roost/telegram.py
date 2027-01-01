@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from .bot_client import _close_http_error, _close_response, _get_opener
+from .bot_paths import bot_env_path, read_env
 from .config import DEFAULT_BOTS
 
 _ENV_NAMES = {"TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_USERS"}
@@ -65,18 +66,8 @@ class SendResult(Enum):
 
 
 def _read_env(path: Path) -> dict[str, str]:
-    """Read Telegram settings, returning no values after a read failure."""
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeError):
-        return {}
-    values: dict[str, str] = {}
-    for line in lines:
-        name, separator, value = line.partition("=")
-        key = name.strip()
-        if separator and key in _ENV_NAMES:
-            values[key] = value.strip()
-    return values
+    """Read Telegram settings through the shared environment parser."""
+    return read_env(path, _ENV_NAMES)
 
 
 def _first_user(value: str) -> str:
@@ -147,7 +138,7 @@ class TelegramSender:
         """Send one message and return only a sanitized public outcome."""
         if bot not in self._bots:
             return SendResult.REFUSED
-        values = _read_env(self._bots_dir / f"{bot}.env")
+        values = _read_env(bot_env_path(self._bots_dir, bot))
         token = values.get("TELEGRAM_BOT_TOKEN", "")
         chat_id = _first_user(values.get("TELEGRAM_ALLOWED_USERS", ""))
         if not token or not chat_id:

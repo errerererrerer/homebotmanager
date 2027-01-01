@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
 
+from .bot_paths import bot_database
 from .config import DEFAULT_BOTS
 from .response_summary import ResponseStatsReader, _ERRORS, _has_stats
 
@@ -176,7 +177,7 @@ def _validate_message_schema(connection: sqlite3.Connection) -> None:
 def read_messages(bots_dir: Path, bot: str, after: int | None, limit: int, style: NoteStyle) -> MessagePage | None:
     """Read one read-only page of Telegram messages, or None on SQLite errors."""
     _validate_bot(bot)
-    database = bots_dir / bot / "state.db"
+    database = bot_database(bots_dir, bot)
     try:
         with closing(_open_database(database)) as connection:
             rows, working_after, more = _fetch_rows(connection, after, limit)
@@ -192,7 +193,7 @@ def read_notice_messages(
 ) -> NoticeMessagePage | None:
     """Read one message page for a notification cursor."""
     _validate_bot(bot)
-    database = bots_dir / bot / "state.db"
+    database = bot_database(bots_dir, bot)
     try:
         with closing(_open_database(database)) as connection:
             _validate_message_schema(connection)

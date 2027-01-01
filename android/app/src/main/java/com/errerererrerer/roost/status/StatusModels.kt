@@ -16,8 +16,34 @@ data class BotInfo(
 data class ModelInfo(
     val id: String,
     val label: String,
-    val state: String? = null
+    val state: String? = null,
+    val program: String? = null,
+    val loaded: Boolean? = null
 )
+
+enum class ModelDisplayState {
+    IN_MEMORY,
+    ON_DISK,
+    ACTIVE,
+    INACTIVE,
+    UNKNOWN,
+    NONE
+}
+
+fun modelDisplayState(model: ModelInfo): ModelDisplayState {
+    if (model.loaded == true) return ModelDisplayState.IN_MEMORY
+    if (model.loaded == false) return ModelDisplayState.ON_DISK
+    return when (model.state) {
+        "active" -> ModelDisplayState.ACTIVE
+        "inactive" -> ModelDisplayState.INACTIVE
+        null -> ModelDisplayState.NONE
+        else -> ModelDisplayState.UNKNOWN
+    }
+}
+
+fun modelProgram(model: ModelInfo): String? = model.program?.takeIf { it.isNotBlank() }
+
+fun modelUsedByBots(mode: String, model: ModelInfo): Boolean = mode == model.id
 
 @Serializable
 data class BotEntry(

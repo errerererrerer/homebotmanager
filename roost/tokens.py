@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from pathlib import Path
 
+from .bot_paths import bot_database
 from .config import DEFAULT_BOTS
 
 
@@ -24,7 +25,7 @@ def _open_bot_database(bots_dir: Path, bot: str) -> sqlite3.Connection:
     """Validate a bot name and open its state database read-only."""
     if not bot or bot in {".", ".."} or any(separator in bot for separator in ("/", "\\", "\0")):
         raise ValueError("Invalid bot name")
-    database = bots_dir / bot / "state.db"
+    database = bot_database(bots_dir, bot)
     uri = f"{database.resolve().as_uri()}?mode=ro"
     return sqlite3.connect(uri, uri=True, timeout=2.0)
 

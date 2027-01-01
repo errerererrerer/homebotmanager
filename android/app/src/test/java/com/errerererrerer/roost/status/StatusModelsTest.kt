@@ -353,6 +353,75 @@ class StatusModelsTest {
     }
 
     @Test
+    fun parsesModelProgramAndLoadedValues() {
+        val body = extendedStatusJson.replace(
+            "\"id\":\"custom\",\"label\":\"Custom\"",
+            "\"id\":\"custom\",\"label\":\"Custom\",\"state\":\"active\",\"program\":\"Ollama\",\"loaded\":true"
+        )
+        assertEquals(
+            listOf(ModelInfo("custom", "Custom", "active", "Ollama", true)),
+            requireNotNull(parseStatus(body)).models
+        )
+        assertEquals(
+            listOf(ModelInfo("custom", "Custom", "active", "Ollama", false)),
+            requireNotNull(parseStatus(body.replace("\"loaded\":true", "\"loaded\":false"))).models
+        )
+        assertEquals(
+            listOf(ModelInfo("custom", "Custom", "active", "Ollama")),
+            requireNotNull(parseStatus(body.replace("\"loaded\":true", "\"loaded\":null"))).models
+        )
+    }
+
+    @Test
+    fun oldModelResponseKeepsStateAndNullsNewFields() {
+        val model = requireNotNull(parseStatus(planProgressJson)).models.single()
+
+        assertEquals(ModelInfo("first", "first", "active"), model)
+        assertEquals(null, model.program)
+        assertEquals(null, model.loaded)
+    }
+
+    @Test
+    fun modelDisplayStateUsesLoadedBeforeStateFallback() {
+        val states = listOf("active", "inactive", "unknown", "future-state", null)
+        val fallback = listOf(
+            ModelDisplayState.ACTIVE,
+            ModelDisplayState.INACTIVE,
+            ModelDisplayState.UNKNOWN,
+            ModelDisplayState.UNKNOWN,
+            ModelDisplayState.NONE
+        )
+
+        states.forEachIndexed { index, state ->
+            assertEquals(
+                ModelDisplayState.IN_MEMORY,
+                modelDisplayState(ModelInfo("id", "label", state, loaded = true))
+            )
+            assertEquals(
+                ModelDisplayState.ON_DISK,
+                modelDisplayState(ModelInfo("id", "label", state, loaded = false))
+            )
+            assertEquals(
+                fallback[index],
+                modelDisplayState(ModelInfo("id", "label", state, loaded = null))
+            )
+        }
+    }
+
+    @Test
+    fun modelProgramAndUsedByBotsHandlePresentationInputs() {
+        assertEquals(null, modelProgram(ModelInfo("id", "label")))
+        assertEquals(null, modelProgram(ModelInfo("id", "label", program = "")))
+        assertEquals(null, modelProgram(ModelInfo("id", "label", program = "   ")))
+        val model = ModelInfo("custom", "Custom", program = "Ollama")
+
+        assertEquals("Ollama", modelProgram(model))
+        assertEquals(true, modelUsedByBots("custom", model))
+        assertEquals(false, modelUsedByBots("other", model))
+        assertEquals(false, modelUsedByBots("mixed", model))
+    }
+
+    @Test
     fun rejectsMissingRequiredFieldAndNonJson() {
         val withoutMode = fullStatusJson.replace("\"mode\": \"mistral\",", "")
 

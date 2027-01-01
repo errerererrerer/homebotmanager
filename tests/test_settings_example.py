@@ -151,7 +151,88 @@ NESTED_SETTING_SNIPPETS = (
     "`[[models]].command`",
     "`[[models]].running_bots`",
     "`[[models]].stopped_bots`",
+    "`[[models]].model`",
 )
+HERMES_README_SNIPPETS = (
+    "$HERMES_HOME",
+    "~/.hermes",
+    "API_SERVER_ENABLED=true",
+    "API_SERVER_KEY",
+    "API_SERVER_PORT",
+    "<name>.env",
+    "profiles/<name>/",
+)
+HERMES_CONFIGURATION_SNIPPETS = (
+    "<name>.env",
+    "<name>/",
+    "profiles/<name>/",
+    "config.yaml",
+    "state.db",
+    ".venv/bin/python -m roost bots --bots-dir /absolute/path/to/bots",
+    "does not write configuration",
+    "does not require `--config`",
+    "returns exit status 1",
+    "`[[models]].model`",
+    'model = "my-model"',
+    "non-empty model name",
+    "Basalt or llama-server",
+    "non-empty `model_url`",
+    "http://127.0.0.1:8090",
+    "http://127.0.0.1:11434",
+    "without duplicates",
+    "own port",
+    "parallel",
+    "1 s",
+    "GET /api/version",
+    "GET /api/tags",
+    "GET /api/ps",
+    "GET /v1/models",
+    "basalt/<name>",
+    "ollama/<name>",
+    "llama-server/<name>",
+    "provider: custom",
+    "omitting `provider`",
+    "64 000",
+    "OLLAMA_CONTEXT_LENGTH",
+    "num_ctx",
+    "Modelfile",
+    "Unsupported bot settings files are not changed",
+    "state_dir",
+    "<name>.config.yaml.bak",
+    "0700",
+    "0600",
+    "transactional",
+    "previous files are restored",
+    "previous model",
+)
+API_MODEL_SNIPPETS = (
+    "`models` list",
+    "`id`, `label`, `state`, `program` and `loaded`",
+    "`Basalt`, `Ollama`, `llama-server` or `null`",
+    "`true`, `false` or `null`",
+    "`mode` field",
+    "`current_mode`",
+    "`mixed`",
+    "addresses, paths or context",
+    "`basalt/<name>`",
+    "`ollama/<name>`",
+    "`llama-server/<name>`",
+    "The `reason` key is absent when the error occurs before the model is started",
+    "`script failed`",
+    "at most the last 4000 characters of its result",
+    "During detected model switching",
+    "no secrets, addresses or model response content",
+)
+MODE_FAILURE_DETAILS = (
+    "bots busy",
+    "bot settings not supported",
+    "context too small",
+    "unload failed",
+    "load failed",
+    "test failed",
+    "bot settings not saved",
+)
+MODE_REASONS = ("previous model restored", "previous model not restored")
 
 
 def _readme_paths() -> list[Path]:
@@ -437,3 +518,48 @@ def test_security_license_and_project_metadata() -> None:
     assert "Copyright (c) 2026 errerererrerer" in license_text
     assert project["project"]["license"] == "MIT"
     assert project["project"]["license-files"] == ["LICENSE.md"]
+
+
+def test_hermes_readme_guidance() -> None:
+    """Both READMEs describe installer discovery, credentials and directory layouts."""
+    for path in _readme_paths():
+        text = path.read_text(encoding="utf-8")
+        for snippet in HERMES_README_SNIPPETS:
+            assert snippet in text
+        assert text.count("$HERMES_HOME") == 1
+        assert text.count("API_SERVER_ENABLED=true") == 1
+        assert text.count("<name>.env") == 3
+        assert text.count("profiles/<name>/") == 2
+
+
+def test_readme_model_switching_guidance() -> None:
+    """The English README states which programs are scanned and switched."""
+    english = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "The app shows models found in Basalt, Ollama and llama-server and switches all bots to them." in english
+
+
+def test_hermes_configuration_guidance() -> None:
+    """The configuration guide documents discovery, safe switching and recovery."""
+    configuration = _read_doc("CONFIGURATION.md")
+    for snippet in HERMES_CONFIGURATION_SNIPPETS:
+        assert snippet in configuration
+
+
+def test_model_status_and_mode_api_guidance() -> None:
+    """The API guide documents model fields, identifiers and safe job results."""
+    api = _read_doc("API.md")
+    for snippet in API_MODEL_SNIPPETS:
+        assert snippet in api
+    for detail in MODE_FAILURE_DETAILS:
+        assert f"`{detail}`" in api
+    for reason in MODE_REASONS:
+        assert f"`{reason}`" in api
+
+
+def test_project_versions_match() -> None:
+    """The package and Android version names stay synchronized without a release literal."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    gradle = (ROOT / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+    match = re.search(r'versionName\s*=\s*"([^"]+)"', gradle)
+    assert match is not None
+    assert project["project"]["version"] == match.group(1)

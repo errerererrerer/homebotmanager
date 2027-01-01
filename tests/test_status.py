@@ -3,6 +3,7 @@
 import base64
 import json
 import subprocess
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
@@ -15,11 +16,14 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from roost.app import create_app
 from roost.approvals import _read_file
 from roost.bots import BotStatus
+from roost.bot_model import used_detected_model
 from roost.config import BotConfig, ModelConfig, Settings
+from roost.model_discovery import DetectedModel
 from roost.security import (
     DEVICE_HEADER,
     KEY_HEADER,
@@ -282,15 +286,11 @@ def _expected_status() -> dict[str, object]:
         "mode": "first",
         "services": {"first.service": "active", "second.service": "inactive"},
         "models": [
-            {"id": "first", "label": "first", "state": "active"},
-            {"id": "second", "label": "second", "state": "inactive"},
+            {"id": "first", "label": "first", "state": "active", "program": None, "loaded": None},
+            {"id": "second", "label": "second", "state": "inactive", "program": None, "loaded": None},
         ],
         "bots": [
-            {"name": "bot-planner", "state": "running", "tasks": 2, "label": "bot-planner"},
-            {"name": "bot-coder", "state": "running", "tasks": 1, "label": "bot-coder"},
-            {"name": "bot-reviewer", "state": "stopped", "tasks": None, "label": "bot-reviewer"},
-            {"name": "bot-admin", "state": "unresponsive", "tasks": None, "label": "bot-admin"},
-            {"name": "bot-assistant", "state": "running", "tasks": 0, "label": "bot-assistant"},
+            {"name": bot.name, "state": bot.state, "tasks": bot.tasks, "label": bot.name} for bot in _five_statuses()
         ],
         "queue_held": True,
         "group_running": True,
@@ -301,12 +301,17 @@ def _expected_status() -> dict[str, object]:
 
 
 def _route_client(
-    settings: Settings, registry: Mock, runner: Mock, clock: Callable[[], float] | None = None
+    settings: Settings,
+    registry: Mock,
+    runner: Mock,
+    clock: Callable[[], float] | None = None,
+    opener: Callable[..., object] | None = None,
 ) -> TestClient:
     """Build a test client with only the status router and injected doubles."""
     request_clock = clock if clock is not None else lambda: _REQUEST_TIME
+    request_opener = opener if opener is not None else Mock(side_effect=OSError("offline"))
     app = FastAPI()
-    app.include_router(create_router(settings, registry, runner, clock=request_clock))
+    app.include_router(create_router(settings, registry, runner, clock=request_clock, opener=request_opener))
     return TestClient(app)
 
 
@@ -399,7 +404,6 @@ def test_status_route_reads_request_clock_once(tmp_path: Path) -> None:
 
     with _route_client(settings, registry, runner, clock=clock) as client:
         response = client.get("/v1/status")
-
     assert response.status_code == 200
     assert response.json()["request_time"] == 1704070800
     assert response.json()["plan_progress"]["order"]["groups"][0]["duration_seconds"] == 3600
@@ -472,7 +476,9 @@ def test_status_route_uses_configured_labels_without_commands(tmp_path: Path) ->
     assert response.status_code == 200
     payload = response.json()
     assert payload["mode"] == "custom"
-    assert payload["models"] == [{"id": "custom", "label": "Custom label", "state": "active"}]
+    assert payload["models"] == [
+        {"id": "custom", "label": "Custom label", "state": "active", "program": None, "loaded": None}
+    ]
     assert payload["bots"] == [
         {"name": "bot-coder", "state": "running", "tasks": 1, "label": "Coder label"},
         {"name": "other", "state": "stopped", "tasks": None, "label": "other"},
@@ -499,12 +505,11 @@ def test_status_route_exposes_model_states_without_extra_queries(tmp_path: Path)
 
     with _route_client(settings, registry, runner) as client:
         response = client.get("/v1/status")
-
     assert response.status_code == 200
     assert response.json()["models"] == [
-        {"id": "active", "label": "active", "state": "active"},
-        {"id": "inactive", "label": "inactive", "state": "inactive"},
-        {"id": "unknown", "label": "unknown", "state": "unknown"},
+        {"id": "active", "label": "active", "state": "active", "program": None, "loaded": None},
+        {"id": "inactive", "label": "inactive", "state": "inactive", "program": None, "loaded": None},
+        {"id": "unknown", "label": "unknown", "state": "unknown", "program": None, "loaded": None},
     ]
     assert [item.args[0][0] for item in runner.call_args_list] == [
         "systemctl",
@@ -521,13 +526,7 @@ def test_status_route_returns_the_exact_public_shape(tmp_path: Path) -> None:
     (settings.bots_dir / "planner-dispatch.hold").touch()
     registry = Mock()
     registry.statuses.return_value = _five_statuses()
-    runner = Mock(
-        side_effect=[
-            subprocess.CompletedProcess(args=[], returncode=0, stdout="active\n"),
-            subprocess.CompletedProcess(args=[], returncode=3, stdout="inactive\n"),
-            subprocess.CompletedProcess(args=[], returncode=0, stdout=""),
-        ]
-    )
+    runner = _status_runner()
 
     with _route_client(settings, registry, runner) as client:
         response = client.get("/v1/status")
@@ -545,7 +544,6 @@ def test_status_route_turns_state_oserror_into_internal_error(tmp_path: Path) ->
 
     with _route_client(settings, registry, Mock()) as client:
         response = client.get("/v1/status")
-
     assert response.status_code == 500
     assert response.json() == {"detail": "internal error"}
 
@@ -609,6 +607,7 @@ def test_signed_status_request_returns_the_exact_response(tmp_path: Path) -> Non
     with (
         patch("roost.bots.BotRegistry.statuses", return_value=_five_statuses()),
         patch("subprocess.run", new=runner),
+        patch("roost.status.discover_models", return_value=()),
         patch("roost.status.time.time", return_value=_REQUEST_TIME),
     ):
         with TestClient(create_app(settings)) as client:
@@ -663,6 +662,7 @@ def test_status_request_without_signature_is_unauthorized(tmp_path: Path) -> Non
     with (
         patch("roost.bots.BotRegistry.statuses") as statuses,
         patch("subprocess.run", new=runner),
+        patch("roost.status.discover_models", return_value=()),
     ):
         with TestClient(create_app(_settings(tmp_path))) as client:
             response = client.get("/v1/status")
@@ -857,3 +857,144 @@ def test_status_with_insufficient_estimates_keeps_legacy_shape(tmp_path: Path) -
     order = response.json()["plan_progress"]["order"]
     assert "expected_end" not in order
     assert "estimated_seconds" not in order["groups"][0]
+
+
+_DETECTED_URL = "http://127.0.0.1:8090"
+_INACTIVE_RESULT = subprocess.CompletedProcess(args=[], returncode=1, stdout="")
+
+
+def _detected(model_id=None, program="Basalt", name="model", url=_DETECTED_URL, loaded=True):
+    """Build one detected model for status response tests."""
+    return DetectedModel(model_id or f"{program.lower()}/{name}", program, name, url, loaded, 4096)
+
+
+def _mode_settings(tmp_path: Path, models: tuple[ModelConfig, ...] = ()) -> Settings:
+    """Create status settings with bots and no dispatcher work."""
+    return replace(_settings(tmp_path), models=models, bots=(_BOTS[1], _BOTS[4]), approvals=False)
+
+
+def _entry(model_id: str, label: str, state: str, program: str | None, loaded: bool | None) -> dict[str, object]:
+    """Build one exact public model entry for response assertions."""
+    return {"id": model_id, "label": label, "state": state, "program": program, "loaded": loaded}
+
+
+def _configured(model_id: str, model: str | None = None) -> ModelConfig:
+    """Build a configured model with an optional detected-model link."""
+    return replace(_model(model_id, f"{model_id}.service"), model=model)
+
+
+def _write_mode_config(settings, default="model", base_url="http://localhost:8090/v1/", bot="bot-coder"):
+    """Write one bot configuration, or an empty section when default is None."""
+    path = settings.bots_dir / bot / "config.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = "model:\n" if default is None else f"model:\n  default: {default}\n  base_url: {base_url}\n"
+    path.write_text(text, encoding="utf-8")
+
+
+def _get_detected_status(settings: Settings, discover: Mock, registry=None, runner=None) -> Response:
+    """Request status with an injected discovery double and network-safe defaults."""
+    registry = registry if registry is not None else Mock(statuses=Mock(return_value=[]))
+    runner = runner if runner is not None else Mock(return_value=_INACTIVE_RESULT)
+    with patch("roost.status.discover_models", new=discover), _route_client(settings, registry, runner) as client:
+        return client.get("/v1/status")
+
+
+def test_status_route_appends_detected_models_with_safe_fields(tmp_path: Path) -> None:
+    """Detected entries expose only public fields and map loaded state to state."""
+    settings = _mode_settings(tmp_path)
+    detected = (
+        _detected(model_id="basalt/live", name="live", loaded=True),
+        _detected(model_id="llama-server/path.gguf", program="llama-server", name="/models/path.gguf", loaded=False),
+        _detected(model_id="ollama/unknown", program="Ollama", name="unknown", loaded=None),
+    )
+    discover = Mock(return_value=detected)
+    response = _get_detected_status(settings, discover)
+    assert response.status_code == 200
+    assert response.json()["models"] == [
+        _entry("basalt/live", "live", "active", "Basalt", True),
+        _entry("llama-server/path.gguf", "path.gguf", "inactive", "llama-server", False),
+        _entry("ollama/unknown", "unknown", "unknown", "Ollama", None),
+    ]
+    assert discover.call_args.args[:2] == (settings.model_url, settings.port)
+
+
+@pytest.mark.parametrize(("program", "prefix"), [("Basalt", "basalt"), ("llama-server", "llama-server")])
+def test_status_route_matches_configured_models_and_keeps_ollama(tmp_path: Path, program: str, prefix: str) -> None:
+    """Every matching configured entry shares one detected model while Ollama remains separate."""
+    settings = _mode_settings(
+        tmp_path,
+        models=(_configured("first", "shared"), _configured("second", "shared"), _configured("third", "missing")),
+    )
+    detected = (
+        _detected(model_id=f"{prefix}/shared", program=program, name="shared", loaded=False),
+        _detected(model_id="ollama/shared", program="Ollama", name="shared", loaded=None),
+    )
+    response = _get_detected_status(settings, Mock(return_value=detected))
+    assert response.status_code == 200
+    assert response.json()["models"] == [
+        _entry("first", "first", "inactive", program, False),
+        _entry("second", "second", "inactive", program, False),
+        _entry("third", "third", "inactive", None, None),
+        _entry("ollama/shared", "shared", "unknown", "Ollama", None),
+    ]
+
+
+@pytest.mark.parametrize("second_default", ["shared", "other", None])
+@pytest.mark.parametrize(("program", "configured_name"), [("Basalt", None), ("Ollama", "shared")])
+def test_status_route_uses_unlinked_detected_mode(tmp_path: Path, program, configured_name, second_default) -> None:
+    """Every readable bot must confirm an unlinked Basalt or Ollama model."""
+    settings = _mode_settings(tmp_path, models=(_configured("configured", configured_name),))
+    _write_mode_config(settings, default="shared")
+    _write_mode_config(settings, bot="bot-assistant", default=second_default)
+    detected = _detected(program=program, name="shared", loaded=False)
+    response = _get_detected_status(settings, Mock(return_value=(detected,)))
+    assert response.status_code == 200
+    assert response.json()["mode"] == (detected.id if second_default == "shared" else "mixed")
+
+
+@pytest.mark.parametrize("program", ["Basalt", "llama-server"])
+@pytest.mark.parametrize("case", ["linked", "name", "address", "no-readable", "error", "key-error"])
+def test_status_route_keeps_current_mode_when_detected_model_is_not_used(tmp_path: Path, case: str, program: str):
+    """Links, mismatches, missing configs and discovery errors preserve legacy mode."""
+    settings = _mode_settings(tmp_path, models=(_configured("configured", "model" if case == "linked" else None),))
+    if case in ("linked", "name", "address"):
+        _write_mode_config(settings)
+    detected = _detected(
+        program=program,
+        name="other" if case == "name" else "model",
+        url="http://127.0.0.1:8091" if case == "address" else _DETECTED_URL,
+    )
+    error = KeyError("offline") if case == "key-error" else OSError("offline")
+    discover = Mock(side_effect=error) if case in ("error", "key-error") else Mock(return_value=(detected,))
+    runner = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout="active\n"))
+    with patch("roost.status.used_detected_model", wraps=used_detected_model) as used:
+        response = _get_detected_status(settings, discover, runner=runner)
+    assert response.status_code == 200
+    assert response.json()["mode"] == "configured"
+    if case == "linked":
+        used.assert_not_called()
+
+
+def test_status_route_runs_discovery_and_registry_in_parallel_and_rescans(tmp_path: Path) -> None:
+    """Two requests overlap both workers and perform two fresh scans."""
+    settings = _mode_settings(tmp_path)
+    discovery_started = threading.Event()
+    registry_started = threading.Event()
+
+    def discover_call(*_args: object) -> tuple[DetectedModel, ...]:
+        """Wait for the registry worker to prove concurrent startup."""
+        discovery_started.set()
+        assert registry_started.wait(timeout=2) is True
+        return ()
+
+    def statuses_call() -> list[BotStatus]:
+        """Wait for the discovery worker to prove concurrent startup."""
+        registry_started.set()
+        assert discovery_started.wait(timeout=2) is True
+        return []
+
+    discover, registry = Mock(side_effect=discover_call), Mock(statuses=Mock(side_effect=statuses_call))
+    for _ in range(2):
+        response = _get_detected_status(settings, discover, registry=registry)
+        assert response.status_code == 200
+    assert (discover.call_count, registry.statuses.call_count) == (2, 2)

@@ -16,8 +16,12 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.errerererrerer.roost.R
+import com.errerererrerer.roost.status.ModelDisplayState
 import com.errerererrerer.roost.status.ModelInfo
+import com.errerererrerer.roost.status.modelDisplayState
+import com.errerererrerer.roost.status.modelProgram
 import com.errerererrerer.roost.status.modelStateColorRole
+import com.errerererrerer.roost.status.modelUsedByBots
 import com.errerererrerer.roost.status.stateRoleColor
 import com.errerererrerer.roost.status.statusBelowName
 import com.errerererrerer.roost.theme.SecondaryButton
@@ -31,6 +35,7 @@ fun ModeCard(
     targetMode: String?,
     onSwitch: (String) -> Unit,
     onDismiss: () -> Unit,
+    readOnly: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val busy = state is ModeState.Unlocking || state is ModeState.Switching
@@ -44,6 +49,7 @@ fun ModeCard(
                 models = models,
                 currentMode = currentMode,
                 busy = busy,
+                readOnly = readOnly,
                 onSwitch = onSwitch
             )
         }
@@ -90,9 +96,19 @@ fun ModeCard(
                     text = stringResource(modeErrorText(state.error)),
                     color = MaterialTheme.colorScheme.error
                 )
-                val reason = state.reason
-                if (reason != null) {
-                    Text(text = reason)
+                when (state.restore) {
+                    ModeRestore.RESTORED -> Text(
+                        text = stringResource(R.string.mode_previous_restored)
+                    )
+                    ModeRestore.NOT_RESTORED -> Text(
+                        text = stringResource(R.string.mode_previous_not_restored)
+                    )
+                    null -> {
+                        val reason = state.reason
+                        if (reason != null) {
+                            Text(text = reason)
+                        }
+                    }
                 }
                 TextButton(onClick = onDismiss) {
                     Text(text = stringResource(R.string.mode_dismiss))
@@ -108,17 +124,20 @@ private fun ModelRow(
     models: List<ModelInfo>,
     currentMode: String,
     busy: Boolean,
+    readOnly: Boolean,
     onSwitch: (String) -> Unit
 ) {
-    val modelState = model.state
-    val fontScale = LocalConfiguration.current.fontScale
-    val stateBelowName = statusBelowName(fontScale)
+    val displayState = modelDisplayState(model)
+    val stateBelowName = statusBelowName(LocalConfiguration.current.fontScale)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -129,14 +148,20 @@ private fun ModelRow(
                     modifier = Modifier.weight(1f)
                 )
                 if (!stateBelowName) {
-                    ModelStateLabel(modelState)
+                    ModelStateLabel(displayState)
                 }
             }
             if (stateBelowName) {
-                ModelStateLabel(modelState)
+                ModelStateLabel(displayState)
+            }
+            modelProgram(model)?.let { program ->
+                Text(text = program)
+            }
+            if (modelUsedByBots(currentMode, model)) {
+                Text(text = stringResource(R.string.model_used_by_bots))
             }
         }
-        if (currentMode != model.id) {
+        if (!readOnly && !modelUsedByBots(currentMode, model)) {
             SecondaryButton(
                 text = stringResource(R.string.mode_confirm),
                 onClick = { onSwitch(model.id) },
@@ -147,19 +172,32 @@ private fun ModelRow(
 }
 
 @Composable
-private fun ModelStateLabel(state: String?) {
-    if (state != null) {
+private fun ModelStateLabel(displayState: ModelDisplayState) {
+    val text = modelDisplayText(displayState)
+    if (text != null) {
         StateLabel(
-            text = stringResource(modelStateText(state)),
-            color = stateRoleColor(modelStateColorRole(state))
+            text = stringResource(text),
+            color = stateRoleColor(
+                modelStateColorRole(
+                    when (displayState) {
+                        ModelDisplayState.IN_MEMORY, ModelDisplayState.ACTIVE -> "active"
+                        ModelDisplayState.ON_DISK, ModelDisplayState.INACTIVE -> "inactive"
+                        ModelDisplayState.UNKNOWN -> "unknown"
+                        ModelDisplayState.NONE -> null
+                    }
+                )
+            )
         )
     }
 }
 
-private fun modelStateText(state: String): Int = when (state) {
-    "active" -> R.string.model_active
-    "inactive" -> R.string.model_inactive
-    else -> R.string.model_unknown
+private fun modelDisplayText(state: ModelDisplayState): Int? = when (state) {
+    ModelDisplayState.IN_MEMORY -> R.string.model_loaded
+    ModelDisplayState.ON_DISK -> R.string.model_on_disk
+    ModelDisplayState.ACTIVE -> R.string.model_active
+    ModelDisplayState.INACTIVE -> R.string.model_inactive
+    ModelDisplayState.UNKNOWN -> R.string.model_unknown
+    ModelDisplayState.NONE -> null
 }
 
 private fun modeLabel(models: List<ModelInfo>, mode: String): String =
@@ -170,6 +208,13 @@ private fun modeErrorText(error: ModeError): Int = when (error) {
     ModeError.UNLOCK_UNAVAILABLE -> R.string.mode_error_unlock_unavailable
     ModeError.OFFLINE -> R.string.mode_error_offline
     ModeError.BUSY -> R.string.mode_error_busy
+    ModeError.BOTS_BUSY -> R.string.mode_error_bots_busy
+    ModeError.BOT_SETTINGS_NOT_SUPPORTED -> R.string.mode_error_bot_settings_not_supported
+    ModeError.CONTEXT_TOO_SMALL -> R.string.mode_error_context_too_small
+    ModeError.UNLOAD_FAILED -> R.string.mode_error_unload_failed
+    ModeError.LOAD_FAILED -> R.string.mode_error_load_failed
+    ModeError.TEST_FAILED -> R.string.mode_error_test_failed
+    ModeError.BOT_SETTINGS_NOT_SAVED -> R.string.mode_error_bot_settings_not_saved
     ModeError.UNPAIRED -> R.string.mode_error_unpaired
     ModeError.SCRIPT -> R.string.mode_error_script
     ModeError.FORGOTTEN -> R.string.mode_error_forgotten

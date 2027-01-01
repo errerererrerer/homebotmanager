@@ -19,6 +19,7 @@ from roost.app import create_app, serve
 from roost.bot_client import BotReply
 from roost.config import Settings
 from roost.relay import TelegramRelay
+from roost.status import create_router as create_status_router
 from roost.security import (
     DEVICE_HEADER,
     KEY_HEADER,
@@ -263,3 +264,45 @@ def test_notices_require_signature_and_accept_signed_device_request(settings: Se
     assert unsigned.json() == {"detail": "unauthorized"}
     assert signed.status_code == 200
     assert signed.json() == {"seen": {"chats": {}, "orders": {}, "messages": {}}, "notices": []}
+
+
+def test_create_app_passes_opener_to_status_and_switch_service(settings: Settings) -> None:
+    """One injected transport reaches both status discovery and model switching."""
+    opener = Mock()
+    with (
+        patch("roost.app.create_status_router", wraps=create_status_router) as status_router,
+        patch("roost.app.ModelSwitchService") as service_class,
+        patch("roost.app.ModeSwitcher") as switcher_class,
+    ):
+        create_app(settings, opener=opener)
+
+    status_call = status_router.call_args
+    service_call = service_class.call_args
+    assert status_call.kwargs == {"opener": opener}
+    assert service_call.args[0] is settings
+    assert service_call.args[1] is status_call.args[1]
+    assert service_call.args[2] is status_call.args[2]
+    assert service_call.kwargs == {"opener": opener}
+    assert switcher_class.call_args.kwargs["switch_service"] is service_class.return_value
+
+
+def test_create_app_unknown_mode_uses_only_injected_opener(settings: Settings) -> None:
+    """An unknown detected id never falls back to a real network transport."""
+    opener = Mock(side_effect=OSError("offline"))
+    with patch("roost.app.verify_request"):
+        app = create_app(settings, opener=opener)
+        with TestClient(app) as client:
+            response = client.post(
+                "/v1/mode",
+                json={"mode": "unknown/detected"},
+                headers={DEVICE_HEADER: "phone"},
+            )
+
+    assert (response.status_code, response.json()) == (422, {"detail": "invalid request"})
+    assert opener.call_count == 4
+    assert {entry.args[0].full_url for entry in opener.call_args_list} == {
+        "http://127.0.0.1:8090/api/version",
+        "http://127.0.0.1:8090/v1/models",
+        "http://127.0.0.1:11434/api/version",
+        "http://127.0.0.1:11434/v1/models",
+    }
