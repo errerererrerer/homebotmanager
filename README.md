@@ -6,6 +6,12 @@ Roost connects an Android phone to Hermes Agent bots running on one PC; the repo
 
 <img src="docs/screenshots/status.png" alt="Status screen" width="200"> <img src="docs/screenshots/chat.png" alt="Chat screen" width="200"> <img src="docs/screenshots/usage.png" alt="Usage screen" width="200"> <img src="docs/screenshots/settings-dark.png" alt="Dark settings screen" width="200">
 
+## How it works
+
+<img src="docs/how-it-works.svg" alt="Diagram of the parts of Roost and how they connect" width="600">
+
+See [How Roost works](docs/HOW_IT_WORKS.md) for the same parts step by step.
+
 ## Prerequisites
 
 - Linux with systemd.
@@ -84,6 +90,7 @@ A lost phone can be disconnected with the `revoke` command.
 
 ## Documentation
 
+- See [How Roost works](docs/HOW_IT_WORKS.md) for diagrams of the parts and the message flow.
 - See [Server configuration](docs/CONFIGURATION.md) for the full TOML example, field reference and server startup.
 - See [HTTP API](docs/API.md) for endpoint details and response fields.
 - See [Approval queue builder guide](docs/PLANNER.md) for the queue format, status and decision commands.

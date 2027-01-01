@@ -4,6 +4,7 @@ from dataclasses import fields
 from pathlib import Path
 import re
 import tomllib
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -422,7 +423,7 @@ def test_readme_line_limit() -> None:
 
 
 def _assert_readme_screenshots(path: Path) -> None:
-    """Check one README's ordered screenshot row and requirements heading."""
+    """Check one README's ordered screenshot row and documentation sections."""
     lines = path.read_text(encoding="utf-8").splitlines()
     screenshot_lines = [line for line in lines if all(source in line for source in SCREENSHOT_SOURCES)]
     assert len(screenshot_lines) == 1
@@ -432,8 +433,23 @@ def _assert_readme_screenshots(path: Path) -> None:
     screenshot_index = lines.index(screenshot_line)
     assert screenshot_index + 2 < len(lines)
     assert lines[screenshot_index + 1] == ""
-    expected_heading = "## Prerequisites" if path.name == "README.md" else "## Wymagania"
-    assert lines[screenshot_index + 2] == expected_heading
+    how_it_works_heading = lines[screenshot_index + 2]
+    assert how_it_works_heading.startswith("## ")
+    next_section_index = next(
+        (index for index in range(screenshot_index + 3, len(lines)) if lines[index].startswith("## ")),
+        len(lines),
+    )
+    assert next_section_index < len(lines)
+    section = "\n".join(lines[screenshot_index + 3 : next_section_index])
+    assert section.count('<img src="docs/how-it-works.svg"') == 1
+    first_requirement = next(
+        (line for line in lines[next_section_index + 1 :] if line.strip()),
+        "",
+    )
+    assert first_requirement.startswith("- Linux")
+    if path.name == "README.md":
+        assert how_it_works_heading == "## How it works"
+        assert lines[next_section_index] == "## Prerequisites"
 
 
 def test_readme_screenshots() -> None:
@@ -452,6 +468,60 @@ def test_readme_screenshots_rejects_quick_start_heading(tmp_path: Path) -> None:
 
     with pytest.raises(AssertionError):
         _assert_readme_screenshots(path)
+
+
+def _assert_safe_svg(text: str) -> None:
+    """Check the raw SVG text and its parsed structure."""
+    namespace = "http://www.w3.org/2000/svg"
+    assert text.lower().count("http") == 1
+    assert text.count('xmlns="http://www.w3.org/2000/svg"') == 1
+    assert "&#" not in text
+    assert "<!" not in text
+
+    root = ET.fromstring(text)
+    assert root.tag == f"{{{namespace}}}svg"
+    title = root.find(f"{{{namespace}}}title")
+    desc = root.find(f"{{{namespace}}}desc")
+    assert title is not None
+    assert desc is not None
+    assert title.text is not None
+    assert desc.text is not None
+    assert title.text.strip() != ""
+    assert desc.text.strip() != ""
+    scripts = [element for element in root.iter() if element.tag.rsplit("}", 1)[-1] == "script"]
+    assert scripts == []
+
+
+def test_documentation_svgs_are_safe_xml() -> None:
+    """Both documentation SVGs have safe raw XML and structure."""
+    for filename in ("how-it-works.svg", "message-flow.svg"):
+        text = (ROOT / "docs" / filename).read_text(encoding="utf-8")
+        _assert_safe_svg(text)
+
+    valid_svg = '<svg xmlns="http://www.w3.org/2000/svg">' + "<title>Safe</title><desc>Safe</desc></svg>"
+    _assert_safe_svg(valid_svg)
+
+    invalid_documents = (
+        valid_svg.replace("<svg ", '<svg href="http://evil.example" ', 1),
+        valid_svg.replace("Safe</title>", "http://evil.example</title>", 1),
+        valid_svg.replace(
+            "</svg>",
+            '<style>@import url("http://evil.example/style.css")</style></svg>',
+            1,
+        ),
+        valid_svg.replace("<svg ", '<svg xmlns:x="http://evil.example" ', 1),
+        valid_svg.replace(
+            "</svg>",
+            '<x:item xmlns:x="http://evil.example"/></svg>',
+            1,
+        ),
+        valid_svg.replace("Safe</title>", "&#104;ttp</title>", 1),
+        valid_svg.replace("</svg>", "<script/></svg>", 1),
+        valid_svg.replace("<title>Safe</title>", "<title/>", 1),
+    )
+    for document in invalid_documents:
+        with pytest.raises(AssertionError):
+            _assert_safe_svg(document)
 
 
 def test_readme_apk_release_paragraphs() -> None:

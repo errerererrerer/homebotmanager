@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1490" role="img" aria-labelledby="title desc">
+  <title id="title">The parts of Roost</title>
+  <desc id="desc">The phone reaches the Roost server on the PC over Tailscale. The server checks every request, passes messages to the Hermes bots, switches the model, sends notifications, reads the PC and saves approvals. Replies can also be copied to Telegram.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#B04D2B"/></marker>
+    <marker id="grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#6B675C"/></marker>
+  </defs>
+  <style>
+    text { font-family: -apple-system, "Segoe UI", Roboto, "Noto Sans", "DejaVu Sans", Arial, sans-serif; fill: #1F1E1B; font-size: 20px }
+    .name { font-size: 24px; font-weight: 600 }
+    .big { font-size: 28px; font-weight: 600 }
+    .small { fill: #6B675C }
+    .mid { text-anchor: middle }
+    .card { fill: #FFFFFF; stroke: #DDD6C5; stroke-width: 2 }
+    .tint { fill: #F0EBDF; stroke: #DDD6C5; stroke-width: 2 }
+    .gate { fill: #FBEFE9; stroke: #B04D2B; stroke-width: 2 }
+    .main { fill: none; stroke: #B04D2B; stroke-width: 4; marker-end: url(#arrow) }
+    .both { marker-start: url(#arrow) }
+    .side { fill: none; stroke: #6B675C; stroke-width: 3; stroke-dasharray: 8 7; marker-end: url(#grey) }
+    .lane { stroke: #CFC7B4; stroke-width: 2 }
+  </style>
+  <rect width="800" height="1490" rx="24" fill="#FAF8F3"/>
+  <rect class="card" x="30" y="24" width="500" height="216" rx="18"/>
+  <text class="big" x="54" y="66">Android phone</text>
+  <text x="54" y="100">Roost app: Status, Chats, Approvals,</text>
+  <text x="54" y="127">Usage, Settings and notifications</text>
+  <text class="small" x="54" y="164">Two signing keys in Android Keystore.</text>
+  <text class="small" x="54" y="190">The approval key needs a fingerprint</text>
+  <text class="small" x="54" y="216">or the screen lock.</text>
+  <rect class="card" x="590" y="24" width="180" height="216" rx="18"/>
+  <text class="name mid" x="680" y="118">Telegram</text>
+  <text class="small mid" x="680" y="150">optional</text>
+  <rect class="gate" x="176" y="262" width="208" height="66" rx="33"/>
+  <text class="mid name" x="280" y="291">Tailscale</text>
+  <text class="small mid" x="280" y="316">private network</text>
+  <rect class="tint" x="20" y="350" width="760" height="1115" rx="24"/>
+  <path class="main" d="M150,240V416"/>
+  <path class="main" d="M410,420V244"/>
+  <path class="side" d="M680,420V246"/>
+  <text class="small" x="556" y="292">copy of</text>
+  <text class="small" x="556" y="318">each reply</text>
+  <text class="big" x="440" y="393">Your PC</text>
+  <rect class="gate" x="44" y="420" width="712" height="118" rx="18"/>
+  <text class="name" x="66" y="458">Every request is checked first</text>
+  <text x="66" y="489">Signature, time, single use and up to 600 requests a minute.</text>
+  <text x="66" y="516">A new phone needs a one-time code from the PC.</text>
+  <text class="big" x="44" y="584">Roost server</text>
+  <text class="big" x="446" y="584">What it works with</text>
+  <rect class="card" x="44" y="604" width="310" height="118" rx="18"/>
+  <text class="name" x="66" y="642">Chats and files</text>
+  <text x="66" y="673">Passes on messages,</text>
+  <text x="66" y="700">keeps each conversation</text>
+  <rect class="card" x="446" y="604" width="310" height="118" rx="18"/>
+  <text class="name" x="468" y="642">Hermes bots</text>
+  <text x="468" y="673">Each bot has its own</text>
+  <text x="468" y="700">local API and history</text>
+  <path class="main both" d="M358,663H442"/>
+  <rect class="card" x="44" y="776" width="310" height="118" rx="18"/>
+  <text class="name" x="66" y="814">Model switch</text>
+  <text x="66" y="845">Finds models, loads one,</text>
+  <text x="66" y="872">tests it, updates the bots</text>
+  <rect class="card" x="446" y="776" width="310" height="118" rx="18"/>
+  <text class="name" x="468" y="814">Model server</text>
+  <text x="468" y="845">Basalt, Ollama</text>
+  <text x="468" y="872">or llama-server</text>
+  <path class="main" d="M354,835H442"/>
+  <rect class="card" x="44" y="914" width="310" height="118" rx="18"/>
+  <text class="name" x="66" y="952">Notifications</text>
+  <text x="66" y="983">Holds one open request</text>
+  <text x="66" y="1010">and answers on news</text>
+  <rect class="card" x="446" y="914" width="310" height="118" rx="18"/>
+  <text class="name" x="468" y="952">News</text>
+  <text x="468" y="983">New bot messages</text>
+  <text x="468" y="1010">and changes of orders</text>
+  <path class="main" d="M446,973H358"/>
+  <rect class="card" x="44" y="1052" width="310" height="118" rx="18"/>
+  <text class="name" x="66" y="1090">Status and usage</text>
+  <text x="66" y="1121">Fresh numbers every</text>
+  <text x="66" y="1148">3 to 5 seconds</text>
+  <rect class="card" x="446" y="1052" width="310" height="118" rx="18"/>
+  <text class="name" x="468" y="1090">Readings</text>
+  <text x="468" y="1121">CPU, GPU, memory, power,</text>
+  <text x="468" y="1148">tokens and speed</text>
+  <path class="main" d="M446,1111H358"/>
+  <rect class="card" x="44" y="1190" width="310" height="118" rx="18"/>
+  <text class="name" x="66" y="1228">Approvals</text>
+  <text x="66" y="1259">Shows waiting orders,</text>
+  <text x="66" y="1286">saves your decision</text>
+  <rect class="card" x="446" y="1190" width="310" height="118" rx="18"/>
+  <text class="name" x="468" y="1228">Order queue</text>
+  <text x="468" y="1259">Optional. Your own</text>
+  <text x="468" y="1286">program starts the orders</text>
+  <path class="main both" d="M358,1249H442"/>
+  <path class="main both" d="M560,725V773"/>
+  <text class="small" x="580" y="756">ask and answer</text>
+  <rect class="card" x="44" y="1328" width="712" height="118" rx="18"/>
+  <text class="name" x="66" y="1366">Private data folder</text>
+  <text x="66" y="1397">Paired phones, decisions, token history, backup of bot settings.</text>
+  <text x="66" y="1424">Only your user account on the PC can read it.</text>
+</svg>
