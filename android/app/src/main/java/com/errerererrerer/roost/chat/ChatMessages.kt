@@ -13,21 +13,23 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.errerererrerer.roost.R
 import com.errerererrerer.roost.commits.CommitRef
@@ -240,12 +242,69 @@ private fun chatErrorText(error: ChatError, detail: String?): Int = when (error)
         else -> R.string.chat_error_bot_failed
     }
     ChatError.FORGOTTEN -> R.string.chat_error_forgotten
+    ChatError.OLDER_FAILED -> R.string.chat_error_older_failed
     ChatError.SERVER -> R.string.chat_error_server
 }
+
+internal fun messageKeys(messages: List<ChatMessage>): List<String> {
+    val used = mutableSetOf<String>()
+    return messages.mapIndexed { index, message ->
+        val key = when {
+            message.jobId != null -> "job-${message.author}-${message.jobId}"
+            message.id != null -> "id-${message.id}"
+            else -> "index-$index"
+        }
+        // A repeated key would stop the app.
+        if (used.add(key)) key else "repeated-$index".also { used.add(it) }
+    }
+}
+
+internal fun summaryMarkerIndex(messages: List<ChatMessage>, summarizedBefore: Long?): Int? {
+    if (summarizedBefore == null) return null
+    val index = messages.indexOfFirst { message -> message.id != null && message.id >= summarizedBefore }
+    return index.takeIf { it > 0 }
+}
+
+@Composable
+private fun SummaryMarker() {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Text(
+            text = stringResource(R.string.chat_summary_marker),
+            modifier = Modifier.fillMaxWidth(),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun OlderMessages(loading: Boolean, onLoad: () -> Unit) {
+    TextButton(
+        onClick = onLoad,
+        enabled = !loading,
+        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+    ) {
+        Text(
+            text = stringResource(
+                if (loading) R.string.chat_loading_older else R.string.chat_load_older
+            )
+        )
+    }
+}
+
+internal data class OlderState(val available: Boolean, val loading: Boolean)
 
 @Composable
 internal fun ChatMessageList(
     messages: List<ChatMessage>,
+    older: OlderState,
+    summarizedBefore: Long?,
+    onLoadOlder: () -> Unit,
     queued: List<QueuedMessage>,
     showProgress: Boolean,
     offline: Boolean,
@@ -256,13 +315,25 @@ internal fun ChatMessageList(
     onOpenCommit: (CommitRef) -> Unit,
     modifier: Modifier
 ) {
+    val keys = remember(messages) { messageKeys(messages) }
+    val markerIndex = remember(messages, summarizedBefore) {
+        summaryMarkerIndex(messages, summarizedBefore)
+    }
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxWidth().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(messages) { message ->
-            MessageBubble(message = message, onOpenCommit = onOpenCommit)
+        if (older.available) {
+            item(key = "older") {
+                OlderMessages(loading = older.loading, onLoad = onLoadOlder)
+            }
+        }
+        itemsIndexed(messages, key = { index, _ -> keys[index] }) { index, message ->
+            Column {
+                if (index == markerIndex) SummaryMarker()
+                MessageBubble(message = message, onOpenCommit = onOpenCommit)
+            }
         }
         if (showProgress) {
             item {

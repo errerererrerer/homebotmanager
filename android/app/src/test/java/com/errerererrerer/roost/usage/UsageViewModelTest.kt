@@ -69,6 +69,60 @@ class UsageViewModelTest {
     }
 
     @Test
+    fun resetWaitsForTheCurrentAnswerAndReadsTheNewOne() = runTest {
+        useUsageTestMain()
+        val calls = mutableListOf<String>()
+        val first = CompletableDeferred<Unit>()
+        val viewModel = UsageViewModel(
+            reset = {
+                calls += "reset"
+                ApiResult.Success("{}")
+            }
+        ) {
+            calls += "load"
+            if (calls.size == 1) first.await()
+            ApiResult.Success(validBody)
+        }
+        viewModel.refresh()
+        runCurrent()
+        viewModel.resetMaxima()
+        runCurrent()
+        assertEquals(listOf("load"), calls)
+
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("load", "reset", "load"), calls)
+        assertEquals(validUsage, viewModel.state.value.usage)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun failedResetShowsTheReasonAndKeepsTheValues() = runTest {
+        useUsageTestMain()
+        var result: ApiResult = ApiResult.Offline
+        var loads = 0
+        val viewModel = UsageViewModel(reset = { result }) {
+            loads += 1
+            ApiResult.Success(validBody)
+        }
+        viewModel.refresh()
+        runCurrent()
+        for ((answer, error) in listOf(
+            ApiResult.Offline to StatusError.OFFLINE,
+            ApiResult.Refused(401, "") to StatusError.UNPAIRED,
+            ApiResult.Refused(500, "") to StatusError.SERVER
+        )) {
+            result = answer
+            viewModel.resetMaxima()
+            runCurrent()
+            assertEquals(error, viewModel.state.value.error)
+        }
+        assertEquals(1, loads)
+        assertEquals(validUsage, viewModel.state.value.usage)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun watchStartsNextRefreshThreeSecondsAfterPreviousStart() = runTest {
         useUsageTestMain()
         val starts = mutableListOf<Long>()

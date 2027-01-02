@@ -30,6 +30,37 @@ class UsageStatsTest {
     )
 
     @Test
+    fun parsesMaximaAndGivesThemToTheCards() {
+        val body = oldUsageJson.replace(
+            "\"gpu\": null",
+            """
+            "gpu": null,
+            "maxima": {
+              "since": 100,
+              "cpu_percent": {"value": 91.5, "time": 200},
+              "cpu_watts": null,
+              "plug_watts": {"value": 420.0, "time": 300},
+              "gpus": [{"percent": null, "watts": {"value": 350.0, "time": 400}, "temperature_c": null}]
+            }
+            """.trimIndent()
+        )
+        val watts = Maximum(350.0, 400)
+        val maxima = UsageMaxima(
+            since = 100,
+            cpuPercent = Maximum(91.5, 200),
+            plugWatts = Maximum(420.0, 300),
+            gpus = listOf(GpuMaxima(watts = watts))
+        )
+        val card = GpuUsage("GPU", null, null, null, 20.0, null, null)
+
+        assertEquals(oldUsage.copy(maxima = maxima), parseUsage(body))
+        assertEquals(
+            listOf(GpuPower(1, "GPU", 20.0, null, watts), GpuPower(2, "GPU", 20.0, null)),
+            gpuPowers(listOf(card, card), maxima)
+        )
+    }
+
+    @Test
     fun parsesOldResponseWithoutResponseStats() {
         val parsed = requireNotNull(parseUsage(oldUsageJson))
         val cpu = requireNotNull(parsed.cpu)

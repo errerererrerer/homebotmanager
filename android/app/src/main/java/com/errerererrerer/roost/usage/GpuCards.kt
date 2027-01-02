@@ -15,7 +15,7 @@ import com.errerererrerer.roost.theme.SectionTitle
 import java.util.Locale
 
 @Composable
-fun GpuCards(cards: List<GpuUsage>?, locale: Locale) {
+fun GpuCards(cards: List<GpuUsage>?, maxima: UsageMaxima?, locale: Locale) {
     if (cards == null) {
         Text(text = noDataText(R.string.usage_gpu_label))
         return
@@ -24,8 +24,7 @@ fun GpuCards(cards: List<GpuUsage>?, locale: Locale) {
 
     val numbered = cards.size > 1
     for ((index, card) in cards.withIndex()) {
-        val fallbackName = stringResource(R.string.usage_gpu_label)
-        val name = card.name ?: fallbackName
+        val name = card.name ?: stringResource(R.string.usage_gpu_label)
         val title = if (numbered) {
             stringResource(R.string.usage_gpu_numbered, index + 1, name)
         } else {
@@ -51,7 +50,7 @@ fun GpuCards(cards: List<GpuUsage>?, locale: Locale) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    GpuCardData(card, locale)
+                    GpuCardData(card, maxima?.gpus?.getOrNull(index), locale)
                 }
             }
         }
@@ -59,7 +58,7 @@ fun GpuCards(cards: List<GpuUsage>?, locale: Locale) {
 }
 
 @Composable
-private fun GpuCardData(card: GpuUsage, locale: Locale) {
+private fun GpuCardData(card: GpuUsage, maxima: GpuMaxima?, locale: Locale) {
     val percent = card.percent
     if (percent != null) {
         UsageMetricRow(
@@ -70,6 +69,7 @@ private fun GpuCardData(card: GpuUsage, locale: Locale) {
             )
         )
         UsageProgress(percent)
+        MaximumText(maxima?.percent, R.string.usage_percent, locale)
     }
 
     val used = card.memoryUsedMb
@@ -101,24 +101,34 @@ private fun GpuCardData(card: GpuUsage, locale: Locale) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        MaximumText(maxima?.temperatureC, R.string.usage_degrees, locale)
     }
+}
 
-    val watts = card.watts
-    val limit = card.limitWatts
-    when {
-        watts != null && limit != null -> Text(
-            text = stringResource(
-                R.string.usage_gpu_power,
-                formatNumber(watts, locale),
-                formatNumber(limit, locale)
-            ),
+@Composable
+internal fun GpuPowerRows(cards: List<GpuUsage>?, maxima: UsageMaxima?, locale: Locale) {
+    for (power in gpuPowers(cards, maxima)) {
+        val label = stringResource(R.string.usage_gpu_label)
+        val name = if (power.number == null) {
+            label
+        } else {
+            stringResource(R.string.usage_gpu_numbered, power.number, power.name ?: label)
+        }
+        val watts = formatNumber(power.watts, locale)
+        Text(
+            text = if (power.limitWatts == null) {
+                stringResource(R.string.usage_gpu_watts, name, watts)
+            } else {
+                stringResource(
+                    R.string.usage_gpu_power,
+                    name,
+                    watts,
+                    formatNumber(power.limitWatts, locale)
+                )
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        watts != null -> Text(
-            text = stringResource(R.string.usage_gpu_watts, formatNumber(watts, locale)),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        MaximumText(power.maximum, R.string.usage_watts, locale)
     }
 }

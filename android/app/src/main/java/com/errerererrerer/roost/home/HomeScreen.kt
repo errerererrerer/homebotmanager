@@ -5,6 +5,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -19,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -31,6 +33,8 @@ import com.errerererrerer.roost.commits.CommitListScreen
 import com.errerererrerer.roost.commits.CommitScreen
 import com.errerererrerer.roost.commits.commitRef
 import com.errerererrerer.roost.approvals.ApprovalsScreen
+import com.errerererrerer.roost.approvals.SteerControls
+import com.errerererrerer.roost.approvals.SteerViewModel
 import com.errerererrerer.roost.chat.ChatScreen
 import com.errerererrerer.roost.chat.ChatSummary
 import com.errerererrerer.roost.chat.chatViewModel
@@ -45,12 +49,17 @@ import com.errerererrerer.roost.notices.NoticeService
 import com.errerererrerer.roost.notices.NoticeTarget
 import com.errerererrerer.roost.pairing.Pairing
 import com.errerererrerer.roost.security.ApprovalPrompt
+import com.errerererrerer.roost.setup.SetupScreen
 import com.errerererrerer.roost.status.BotEntry
 import com.errerererrerer.roost.status.ModelInfo
 import com.errerererrerer.roost.status.PlanHistoryScreen
 import com.errerererrerer.roost.status.StatusScreen
 import com.errerererrerer.roost.status.StatusState
 import com.errerererrerer.roost.status.StatusViewModel
+import com.errerererrerer.roost.status.VersionCard
+import com.errerererrerer.roost.status.appVersionName
+import com.errerererrerer.roost.status.chosenRepo
+import com.errerererrerer.roost.status.repoPath
 import com.errerererrerer.roost.status.statusInterval
 import com.errerererrerer.roost.theme.AppearanceManager
 import com.errerererrerer.roost.theme.AppearanceOption
@@ -70,23 +79,32 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val statusViewModel: StatusViewModel = viewModel(key = pairing.deviceId) {
-        StatusViewModel(container.botListStore) { container.signedClient(pairing).get("/v1/status") }
+        StatusViewModel(container.botListStore, appVersionName(activity)) {
+            container.signedClient(pairing).get(repoPath("/v1/status", container.planRepo.value))
+        }
     }
     val bots by statusViewModel.bots.collectAsStateWithLifecycle()
     val statusState by statusViewModel.state.collectAsStateWithLifecycle()
     val noticeTarget by container.noticeTarget.collectAsStateWithLifecycle()
+    val planRepo by container.planRepo.collectAsStateWithLifecycle()
     val usageViewModel: UsageViewModel = viewModel(key = "usage_${pairing.deviceId}") {
-        UsageViewModel { container.signedClient(pairing).get("/v1/usage") }
+        UsageViewModel(
+            reset = { container.signedClient(pairing).post("/v1/usage/maxima/reset", "{}") }
+        ) { container.signedClient(pairing).get("/v1/usage") }
     }
     val modeViewModel: ModeViewModel = viewModel(key = "mode_${pairing.deviceId}") {
         ModeViewModel(container.signedClient(pairing))
+    }
+    val steerViewModel: SteerViewModel = viewModel(key = "steer_${pairing.deviceId}") {
+        SteerViewModel(container.signedClient(pairing))
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     val showSettings = rememberSaveable { mutableStateOf(false) }
     val showHistory = rememberSaveable { mutableStateOf(false) }
     val showCommits = rememberSaveable { mutableStateOf(false) }
     val openCommit = rememberSaveable { mutableStateOf<String?>(null) }
-    val subScreenOpen = showHistory.value || showCommits.value || openCommit.value != null
+    val showSetup = rememberSaveable { mutableStateOf(false) }
+    val subScreenOpen = showHistory.value || showCommits.value || openCommit.value != null || showSetup.value
     val requestedBot = (noticeTarget as? NoticeTarget.Chat)?.bot
     val selectedBot = rememberSaveable { mutableStateOf<String?>(null) }
     val bot = selectBot(bots, selectedBot.value, requestedBot)
@@ -135,6 +153,7 @@ fun HomeScreen(
             showHistory.value = false
             showCommits.value = false
             openCommit.value = null
+            showSetup.value = false
         }
         when (val target = noticeTarget) {
             is NoticeTarget.Approvals -> {
@@ -146,6 +165,15 @@ fun HomeScreen(
             }
             null -> Unit
         }
+    }
+    LaunchedEffect(planRepo, statusState.status?.repos) {
+        val repos = statusState.status?.repos ?: return@LaunchedEffect
+        if (planRepo != chosenRepo(repos, planRepo)) {
+            container.planRepo.value = null
+        }
+    }
+    LaunchedEffect(planRepo) {
+        statusViewModel.refresh()
     }
     LaunchedEffect(bots, bot, requestedBot) {
         if (bots.isNotEmpty()) {
@@ -223,9 +251,11 @@ fun HomeScreen(
         showHistory = showHistory,
         showCommits = showCommits,
         openCommit = openCommit,
+        showSetup = showSetup,
         selectedTab = selectedTab,
         displayedTab = displayedTab,
         approvalsEnabled = approvalsEnabled,
+        steerControls = { order -> SteerControls(order, steerViewModel, approvalPrompt) },
         onUnpair = onUnpair,
         chatSaveableStateHolder = chatSaveableStateHolder,
         usageScrollState = usageScrollState
@@ -271,9 +301,11 @@ private fun HomeContent(
     showHistory: MutableState<Boolean>,
     showCommits: MutableState<Boolean>,
     openCommit: MutableState<String?>,
+    showSetup: MutableState<Boolean>,
     selectedTab: MutableState<HomeTab>,
     displayedTab: HomeTab,
     approvalsEnabled: Boolean,
+    steerControls: @Composable (order: String) -> Unit,
     onUnpair: () -> Unit,
     chatSaveableStateHolder: SaveableStateHolder,
     usageScrollState: ScrollState
@@ -281,7 +313,9 @@ private fun HomeContent(
     val chatBot = if (displayedTab == HomeTab.CHAT) bot else null
     val chatEntry = bots.firstOrNull { it.name == chatBot }
     val commit = commitRef(openCommit.value)
-    val tabVisible = !showSettings.value && !showHistory.value && !showCommits.value && commit == null
+    val planRepo by container.planRepo.collectAsStateWithLifecycle()
+    val subScreenOpen = showSetup.value || showHistory.value || showCommits.value || commit != null
+    val tabVisible = !showSettings.value && !subScreenOpen
     BackHandler(
         enabled = tabVisible &&
             displayedTab == HomeTab.CHAT && bot != null && bots.size > 1 &&
@@ -306,7 +340,16 @@ private fun HomeContent(
             )
         }
     Column(modifier = modifier.fillMaxSize()) {
-        if (showSettings.value) {
+        if (showSetup.value) {
+            SetupScreen(
+                pairing = pairing,
+                container = container,
+                activity = activity,
+                onBotsChanged = statusViewModel::refresh,
+                onBack = { showSetup.value = false },
+                modifier = Modifier.weight(1f)
+            )
+        } else if (showSettings.value) {
             SettingsScreen(
                 pairing = pairing,
                 languageManager = languageManager,
@@ -318,6 +361,7 @@ private fun HomeContent(
                 onScan = statusViewModel::refresh,
                 modeCard = modeCard,
                 modeDialogOpen = showModeDialog.value,
+                onOpenSetup = { showSetup.value = true },
                 onBack = { showSettings.value = false },
                 onUnpair = onUnpair,
                 modifier = Modifier.weight(1f)
@@ -326,6 +370,7 @@ private fun HomeContent(
             PlanHistoryScreen(
                 pairing = pairing,
                 container = container,
+                repos = statusState.status?.repos.orEmpty(),
                 onBack = { showHistory.value = false },
                 modifier = Modifier.weight(1f)
             )
@@ -371,12 +416,18 @@ private fun HomeContent(
                 }
             )
         }
+        statusState.versionProblem?.takeIf { tabVisible }?.let {
+            VersionCard(it, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        }
         if (tabVisible && displayedTab == HomeTab.STATUS) {
             StatusScreen(
                 viewModel = statusViewModel,
+                planRepo = planRepo,
+                onPlanRepo = { container.planRepo.value = it },
                 onPairAgain = onUnpair,
                 onOpenHistory = { showHistory.value = true },
                 onOpenCommits = { showCommits.value = true },
+                steerControls = steerControls,
                 modeCard = modeCard,
                 modifier = Modifier.weight(1f)
             )
@@ -415,6 +466,7 @@ private fun HomeContent(
                 pairing = pairing,
                 container = container,
                 activity = activity,
+                botLabels = bots.associate { it.name to it.label },
                 modifier = Modifier.weight(1f)
             )
         }

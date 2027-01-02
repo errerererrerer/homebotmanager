@@ -1,7 +1,5 @@
 package com.errerererrerer.roost.home
 
-import android.content.Context
-import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +39,7 @@ import com.errerererrerer.roost.notices.NoticeStore
 import com.errerererrerer.roost.pairing.Pairing
 import com.errerererrerer.roost.status.ModelInfo
 import com.errerererrerer.roost.status.StatusState
+import com.errerererrerer.roost.status.appVersionName
 import com.errerererrerer.roost.theme.AppearanceManager
 import com.errerererrerer.roost.theme.AppearanceOption
 import com.errerererrerer.roost.theme.AppearanceSelector
@@ -60,12 +59,13 @@ fun SettingsScreen(
     onScan: () -> Unit,
     modeCard: @Composable (currentMode: String, models: List<ModelInfo>, readOnly: Boolean) -> Unit,
     modeDialogOpen: Boolean,
+    onOpenSetup: () -> Unit,
     onBack: () -> Unit,
     onUnpair: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val versionName = remember(context) { packageVersionName(context) }
+    val versionName = remember(context) { appVersionName(context) }
     val versionText = versionName ?: stringResource(R.string.settings_version_unknown)
     val showUnpairDialog = rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = !showUnpairDialog.value && !modeDialogOpen, onBack = onBack)
@@ -108,6 +108,17 @@ fun SettingsScreen(
                 NoticeCard(store = noticeStore, modifier = Modifier.fillMaxWidth())
             }
             val status = statusState.status
+            if (status?.approvals == true) {
+                SectionTitle(text = stringResource(R.string.setup_title))
+                RoostCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(text = stringResource(R.string.setup_about))
+                    SecondaryButton(
+                        text = stringResource(R.string.setup_open),
+                        onClick = onOpenSetup,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
             if (status != null) {
                 SectionTitle(text = stringResource(R.string.mode_title))
                 RoostCard(modifier = Modifier.fillMaxWidth()) {
@@ -149,7 +160,10 @@ fun SettingsScreen(
                 }
             }
             Text(
-                text = stringResource(R.string.settings_version, versionText),
+                text = listOfNotNull(
+                    stringResource(R.string.settings_version, versionText),
+                    status?.server?.version?.let { stringResource(R.string.settings_server_version, it) }
+                ).joinToString("\n"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -170,13 +184,4 @@ fun SettingsScreen(
             onDismiss = { showUnpairDialog.value = false }
         )
     }
-}
-
-private fun packageVersionName(context: Context): String? {
-    val packageInfo = try {
-        context.packageManager.getPackageInfo(context.packageName, 0)
-    } catch (_: PackageManager.NameNotFoundException) {
-        return null
-    }
-    return packageInfo.versionName
 }

@@ -185,6 +185,39 @@ private fun MessageInput(
     }
 }
 
+internal data class MessageChange(val prepended: Int, val added: Boolean, val ownAdded: Boolean)
+
+internal fun messageChange(previous: List<ChatMessage>, current: List<ChatMessage>): MessageChange {
+    val known = previous.toHashSet()
+    val ids = previous.mapNotNullTo(HashSet()) { it.id }
+    val jobs = previous.mapNotNullTo(HashSet()) { message ->
+        message.jobId?.let { it to message.author }
+    }
+    fun isNew(message: ChatMessage): Boolean =
+        message !in known && message.id !in ids && (message.jobId to message.author) !in jobs
+
+    val prepended = if (previous.isEmpty()) 0 else current.takeWhile { isNew(it) }.size
+    val later = if (prepended == current.size) current else current.drop(prepended)
+    val new = later.filter { isNew(it) }
+    return MessageChange(
+        prepended = if (prepended == current.size) 0 else prepended,
+        added = new.isNotEmpty(),
+        ownAdded = new.any { it.origin == Origin.APP && it.author == Author.USER }
+    )
+}
+
+@Composable
+private fun ContextFill(percent: Int?) {
+    if (percent == null) return
+    val text = if (percent >= 80) R.string.chat_context_nearly_full else R.string.chat_context_fill
+    Text(
+        text = stringResource(text, percent),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
 @Composable
 private fun ScrollToNewMessages(
     bot: String,
@@ -197,15 +230,15 @@ private fun ScrollToNewMessages(
     LaunchedEffect(bot, state.loaded, state.conversation, itemCount) {
         val previous = scrollSnapshot.value
         val conversation = state.conversation
-        val previousMessages = previous?.conversation?.messages.orEmpty()
-        val messagesChanged = previous != null && conversation.messages != previousMessages
-        val localMessageAdded = messagesChanged && conversation.messages.any { message ->
-            message.origin == Origin.APP && message.author == Author.USER &&
-                message !in previousMessages
-        }
+        val change = messageChange(
+            previous?.conversation?.messages.orEmpty(),
+            conversation.messages
+        )
+        val messagesChanged = previous != null && change.added
+        val localMessageAdded = previous != null && change.ownAdded
         val queuedAdded = previous != null &&
             conversation.queued.size > previous.conversation.queued.size
-        val listAdded = previous != null && itemCount > previous.itemCount
+        val listAdded = previous != null && itemCount - change.prepended > previous.itemCount
         val botChanged = previous == null || previous.bot != bot
         val firstLoad = state.loaded && (previous == null || !previous.loaded)
         val shouldScroll = itemCount > 0 && (
@@ -216,6 +249,9 @@ private fun ScrollToNewMessages(
         scrollSnapshot.value = ChatScrollSnapshot(bot, state.loaded, conversation, itemCount)
         if (shouldScroll) {
             listState.scrollToItem(itemCount - 1)
+        } else if (change.prepended > 0 && listState.firstVisibleItemIndex == 0) {
+            // Stay at the message that was at the top before older ones were added.
+            listState.scrollToItem(change.prepended + if (conversation.hasOlder) 1 else 0)
         }
     }
 }
@@ -260,7 +296,9 @@ private fun ChatConversation(
     val messages = state.conversation.messages
     val queued = state.conversation.queued
     val showProgress = !state.loaded || state.conversation.pendingJobId != null
+    val hasOlder = state.conversation.hasOlder
     val itemCount = messages.size + queued.size +
+        (if (hasOlder) 1 else 0) +
         (if (showProgress) 1 else 0) +
         (if (state.offline) 1 else 0) +
         (if (state.error != null) 1 else 0)
@@ -286,6 +324,9 @@ private fun ChatConversation(
     Column(modifier = modifier.fillMaxSize().imePadding()) {
         ChatMessageList(
             messages = messages,
+            older = OlderState(hasOlder, state.loadingOlder),
+            summarizedBefore = state.context?.summarizedBefore,
+            onLoadOlder = viewModel::loadOlder,
             queued = queued,
             showProgress = showProgress,
             offline = state.offline,
@@ -303,6 +344,7 @@ private fun ChatConversation(
                 style = MaterialTheme.typography.bodySmall
             )
         }
+        ContextFill(state.context?.percent)
         MessageInput(
             draft = state.draft,
             loaded = state.loaded,

@@ -56,7 +56,11 @@ class AppContainer(context: Context) {
     val appVisible: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val noticeTarget: MutableStateFlow<NoticeTarget?> = MutableStateFlow(null)
 
+    /** The repository whose plan and history are shown; null means all. */
+    val planRepo: MutableStateFlow<String?> = MutableStateFlow(null)
+
     suspend fun unpair() {
+        planRepo.value = null
         try {
             chatStore.clear()
         } catch (e: CancellationException) {

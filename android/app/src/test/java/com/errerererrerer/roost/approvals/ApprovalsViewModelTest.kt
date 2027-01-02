@@ -38,7 +38,7 @@ private data class ApprovalTestRequest(
 private class ApprovalTestTransport : Transport {
     val requests = mutableListOf<ApprovalTestRequest>()
     val responses = ArrayDeque<ApiResult>()
-    var defaultResult: ApiResult = ApiResult.Success("[]")
+    var defaultResult: ApiResult = ApiResult.Success("{\"open\":[]}")
     var pending: CompletableDeferred<ApiResult>? = null
 
     override suspend fun send(
@@ -55,6 +55,7 @@ private class ApprovalTestTransport : Transport {
 
 private data class ApprovalFixture(
     val viewModel: ApprovalsViewModel,
+    val client: SignedClient,
     val transport: ApprovalTestTransport,
     val keys: FakeSigningKeys
 )
@@ -70,21 +71,15 @@ private suspend fun TestScope.makeApprovalFixture(withApprovalKey: Boolean = tru
         keys,
         StandardTestDispatcher(testScheduler)
     )
-    return ApprovalFixture(ApprovalsViewModel(client), transport, keys)
+    return ApprovalFixture(ApprovalsViewModel(client), client, transport, keys)
 }
 
-private fun approvalOrder(id: String = "order-1", hash: String = "old-hash") = Order(
-    id = id,
-    plan = "plan-review.md",
-    groups = listOf(OrderGroup("1", "First"), OrderGroup("2", "Second")),
-    summary = listOf("summary"),
-    planSha256 = hash
-)
+private fun question(id: String = "order-1", hash: String = "old-hash") =
+    Question(id = id, title = "Review", sha256 = hash, text = "# Plan")
 
-private fun ordersBody(order: Order): String =
-    "[{\"id\":\"${order.id}\",\"plan\":\"${order.plan}\"," +
-        "\"groups\":[{\"id\":\"1\",\"title\":\"First\"},{\"id\":\"2\",\"title\":\"Second\"}]," +
-        "\"summary\":[\"summary\"],\"plan_sha256\":\"${order.planSha256}\"}]"
+private fun questionsBody(question: Question): String =
+    "{\"open\":[{\"id\":\"${question.id}\",\"title\":\"${question.title}\"," +
+        "\"text\":\"${question.text}\",\"sha256\":\"${question.sha256}\"}],\"recent\":[]}"
 
 private fun assertApprovalSignature(request: ApprovalTestRequest, keys: FakeSigningKeys) {
     val verifier = Signature.getInstance("SHA256withECDSA")
@@ -121,7 +116,7 @@ class ApprovalsViewModelTest {
         val watcher = launch { fixture.viewModel.watch() }
         runCurrent()
         assertEquals(1, fixture.transport.requests.size)
-        assertEquals("/v1/approvals", fixture.transport.requests.single().path)
+        assertEquals("/v1/decisions", fixture.transport.requests.single().path)
 
         advanceTimeBy(15_000)
         runCurrent()
@@ -138,43 +133,44 @@ class ApprovalsViewModelTest {
     fun approveAndRejectUseExactSignedDecisionBodies() = runTest {
         useApprovalsTestMain()
         val cases = listOf(
-            Decision.APPROVE to "{\"decision\":\"approve\",\"plan\":\"plan-review.md\",\"groups\":[\"1\",\"2\"],\"plan_sha256\":\"old-hash\"}",
-            Decision.REJECT to "{\"decision\":\"reject\",\"plan\":\"plan-review.md\",\"groups\":[\"1\",\"2\"],\"plan_sha256\":\"old-hash\"}"
+            Decision.APPROVE to "{\"decision\":\"approve\",\"sha256\":\"old-hash\"}",
+            Decision.REJECT to "{\"decision\":\"reject\",\"sha256\":\"old-hash\"}"
         )
         cases.forEach { (decision, expectedBody) ->
             val fixture = makeApprovalFixture()
-            fixture.transport.defaultResult = ApiResult.Success("{}")
-            fixture.viewModel.decide(approvalOrder(), decision) { signature ->
+            fixture.viewModel.decide(question(), decision) { signature ->
                 UnlockResult.Unlocked(signature)
             }
             advanceUntilIdle()
 
-            val request = fixture.transport.requests.single()
+            val request = fixture.transport.requests.first()
             assertEquals("POST", request.method)
-            assertEquals("/v1/approvals/order-1", request.path)
+            assertEquals("/v1/decisions/order-1", request.path)
             assertEquals(expectedBody, request.body.decodeToString())
             assertApprovalSignature(request, fixture.keys)
+            assertEquals("/v1/decisions", fixture.transport.requests.last().path)
+            assertEquals(2, fixture.transport.requests.size)
             assertEquals(mapOf("order-1" to decision), fixture.viewModel.state.value.sent)
             assertEquals(null, fixture.viewModel.state.value.deciding)
+            assertEquals(null, fixture.viewModel.state.value.error)
             fixture.viewModel.viewModelScope.cancel()
         }
     }
 
     @Test
-    fun decisionDuringUnlockKeepsOriginalOrderSnapshot() = runTest {
+    fun decisionDuringUnlockKeepsTheQuestionThatWasShown() = runTest {
         useApprovalsTestMain()
         val fixture = makeApprovalFixture()
-        val oldOrder = approvalOrder()
-        val newOrder = approvalOrder("order-2", "new-hash")
-        fixture.transport.responses += ApiResult.Success(ordersBody(oldOrder))
-        fixture.transport.responses += ApiResult.Success(ordersBody(newOrder))
-        fixture.transport.defaultResult = ApiResult.Success("{}")
+        val oldQuestion = question()
+        val newQuestion = question("order-2", "new-hash")
+        fixture.transport.responses += ApiResult.Success(questionsBody(oldQuestion))
+        fixture.transport.responses += ApiResult.Success(questionsBody(newQuestion))
         fixture.viewModel.refresh()
         advanceUntilIdle()
         val unlockStarted = CompletableDeferred<Unit>()
         val finishUnlock = CompletableDeferred<Unit>()
 
-        fixture.viewModel.decide(oldOrder, Decision.APPROVE) { signature ->
+        fixture.viewModel.decide(oldQuestion, Decision.APPROVE) { signature ->
             unlockStarted.complete(Unit)
             finishUnlock.await()
             UnlockResult.Unlocked(signature)
@@ -183,14 +179,14 @@ class ApprovalsViewModelTest {
         unlockStarted.await()
         fixture.viewModel.refresh()
         advanceUntilIdle()
-        assertEquals(listOf(newOrder), fixture.viewModel.state.value.orders)
+        assertEquals(listOf(newQuestion), fixture.viewModel.state.value.questions?.open)
         finishUnlock.complete(Unit)
         advanceUntilIdle()
 
-        val post = fixture.transport.requests.last()
-        assertEquals("/v1/approvals/order-1", post.path)
+        val post = fixture.transport.requests.single { it.method == "POST" }
+        assertEquals("/v1/decisions/order-1", post.path)
         assertEquals(
-            "{\"decision\":\"approve\",\"plan\":\"plan-review.md\",\"groups\":[\"1\",\"2\"],\"plan_sha256\":\"old-hash\"}",
+            "{\"decision\":\"approve\",\"sha256\":\"old-hash\"}",
             post.body.decodeToString()
         )
         fixture.viewModel.viewModelScope.cancel()
@@ -200,14 +196,14 @@ class ApprovalsViewModelTest {
     fun cancelledMissingKeyAndUnavailableUnlockDoNotSend() = runTest {
         useApprovalsTestMain()
         val cancelled = makeApprovalFixture()
-        cancelled.viewModel.decide(approvalOrder(), Decision.APPROVE) { _ -> UnlockResult.Cancelled }
+        cancelled.viewModel.decide(question(), Decision.APPROVE) { _ -> UnlockResult.Cancelled }
         advanceUntilIdle()
         assertEquals(null, cancelled.viewModel.state.value.error)
         assertEquals(0, cancelled.transport.requests.size)
 
         val missing = makeApprovalFixture(withApprovalKey = false)
         var unlockCalls = 0
-        missing.viewModel.decide(approvalOrder(), Decision.APPROVE) { signature ->
+        missing.viewModel.decide(question(), Decision.APPROVE) { signature ->
             unlockCalls += 1
             UnlockResult.Unlocked(signature)
         }
@@ -217,21 +213,21 @@ class ApprovalsViewModelTest {
         assertEquals(0, missing.transport.requests.size)
 
         val unavailable = makeApprovalFixture()
-        unavailable.viewModel.decide(approvalOrder(), Decision.APPROVE) { _ -> UnlockResult.Unavailable }
+        unavailable.viewModel.decide(question(), Decision.APPROVE) { _ -> UnlockResult.Unavailable }
         advanceUntilIdle()
         assertEquals(ApprovalError.UNLOCK_UNAVAILABLE, unavailable.viewModel.state.value.error)
         assertEquals(0, unavailable.transport.requests.size)
     }
 
     @Test
-    fun decisionRefusalsMapAndChangedOrGoneRefreshWithoutClearingError() = runTest {
+    fun refusalsAreNamedAndAnOutdatedQuestionIsReadAgainWithoutClearingTheError() = runTest {
         useApprovalsTestMain()
-        val newOrder = approvalOrder("order-2", "new-hash")
+        val newQuestion = question("order-2", "new-hash")
         val cases = listOf(
             ApiResult.Offline to ApprovalError.OFFLINE,
-            ApiResult.Refused(409, "order changed") to ApprovalError.CHANGED,
+            ApiResult.Refused(409, "question changed") to ApprovalError.CHANGED,
             ApiResult.Refused(409, "already decided") to ApprovalError.ALREADY_DECIDED,
-            ApiResult.Refused(409, "not waiting") to ApprovalError.GONE,
+            ApiResult.Refused(409, "expired") to ApprovalError.GONE,
             ApiResult.Refused(404, "not found") to ApprovalError.GONE,
             ApiResult.Refused(401, "") to ApprovalError.UNPAIRED,
             ApiResult.Refused(409, "busy") to ApprovalError.SERVER,
@@ -240,17 +236,17 @@ class ApprovalsViewModelTest {
         cases.forEach { (response, expectedError) ->
             val fixture = makeApprovalFixture()
             fixture.transport.responses += response
-            fixture.transport.responses += ApiResult.Success(ordersBody(newOrder))
-            fixture.transport.defaultResult = ApiResult.Success("{}")
-            fixture.viewModel.decide(approvalOrder(), Decision.APPROVE) { signature ->
+            fixture.transport.responses += ApiResult.Success(questionsBody(newQuestion))
+            fixture.viewModel.decide(question(), Decision.APPROVE) { signature ->
                 UnlockResult.Unlocked(signature)
             }
             advanceUntilIdle()
 
             assertEquals(expectedError, fixture.viewModel.state.value.error)
-            val refreshes = if (expectedError == ApprovalError.CHANGED || expectedError == ApprovalError.GONE) 1 else 0
+            val outdated = setOf(ApprovalError.CHANGED, ApprovalError.GONE, ApprovalError.ALREADY_DECIDED)
+            val refreshes = if (expectedError in outdated) 1 else 0
             assertEquals(1 + refreshes, fixture.transport.requests.size)
-            if (refreshes == 1) assertEquals(listOf(newOrder), fixture.viewModel.state.value.orders)
+            if (refreshes == 1) assertEquals(listOf(newQuestion), fixture.viewModel.state.value.questions?.open)
             assertEquals(null, fixture.viewModel.state.value.deciding)
             fixture.viewModel.viewModelScope.cancel()
         }
@@ -262,27 +258,27 @@ class ApprovalsViewModelTest {
         val fixture = makeApprovalFixture()
         val pending = CompletableDeferred<ApiResult>()
         fixture.transport.pending = pending
-        fixture.transport.defaultResult = ApiResult.Success("{}")
-        fixture.viewModel.decide(approvalOrder(), Decision.APPROVE) { signature ->
+        fixture.viewModel.decide(question(), Decision.APPROVE) { signature ->
             UnlockResult.Unlocked(signature)
         }
         runCurrent()
-        fixture.viewModel.decide(approvalOrder("order-2"), Decision.REJECT) { signature ->
+        fixture.viewModel.decide(question("order-2"), Decision.REJECT) { signature ->
             UnlockResult.Unlocked(signature)
         }
         runCurrent()
         assertEquals(1, fixture.transport.requests.size)
         assertEquals("order-1", fixture.viewModel.state.value.deciding)
 
+        fixture.transport.pending = null
         pending.complete(ApiResult.Success("{}"))
         advanceUntilIdle()
         assertEquals(mapOf("order-1" to Decision.APPROVE), fixture.viewModel.state.value.sent)
-        assertEquals(1, fixture.transport.requests.size)
+        assertEquals(1, fixture.transport.requests.count { it.method == "POST" })
         fixture.viewModel.viewModelScope.cancel()
     }
 
     @Test
-    fun refreshErrorsRetainLastGoodOrders() = runTest {
+    fun refreshErrorsRetainTheLastGoodList() = runTest {
         useApprovalsTestMain()
         val cases = listOf(
             ApiResult.Offline to ApprovalError.OFFLINE,
@@ -292,7 +288,7 @@ class ApprovalsViewModelTest {
         )
         cases.forEach { (failure, expectedError) ->
             val fixture = makeApprovalFixture()
-            fixture.transport.defaultResult = ApiResult.Success(ordersBody(approvalOrder()))
+            fixture.transport.defaultResult = ApiResult.Success(questionsBody(question()))
             fixture.viewModel.refresh()
             advanceUntilIdle()
             fixture.transport.defaultResult = failure
@@ -300,9 +296,37 @@ class ApprovalsViewModelTest {
             advanceUntilIdle()
 
             assertEquals(expectedError, fixture.viewModel.state.value.error)
-            assertEquals(listOf(approvalOrder()), fixture.viewModel.state.value.orders)
+            assertEquals(listOf(question()), fixture.viewModel.state.value.questions?.open)
             assertEquals(false, fixture.viewModel.state.value.loading)
             fixture.viewModel.viewModelScope.cancel()
         }
+    }
+
+    @Test
+    fun aStopAndANoteAreSignedWithTheApprovalKey() = runTest {
+        useApprovalsTestMain()
+        val fixture = makeApprovalFixture()
+        val steer = SteerViewModel(fixture.client)
+        steer.send("20270101-120000", SteerAction.NOTE, "  ") { UnlockResult.Unlocked(it) }
+        advanceUntilIdle()
+        assertEquals(0, fixture.transport.requests.size)
+
+        steer.send("20270101-120000", SteerAction.STOP) { UnlockResult.Unlocked(it) }
+        advanceUntilIdle()
+        val request = fixture.transport.requests.single()
+        assertEquals("/v1/steer", request.path)
+        assertApprovalSignature(request, fixture.keys)
+        assertEquals(SteerState.Sent("20270101-120000", SteerAction.STOP), steer.state.value)
+
+        fixture.transport.responses += ApiResult.Refused(409, "not running")
+        steer.send("20270101-120000", SteerAction.NOTE, "Use tables.") { UnlockResult.Unlocked(it) }
+        advanceUntilIdle()
+        assertEquals(SteerState.Failed(ApprovalError.NOT_RUNNING), steer.state.value)
+
+        steer.send("20270101-120000", SteerAction.STOP) { UnlockResult.Cancelled }
+        advanceUntilIdle()
+        assertEquals(SteerState.Idle, steer.state.value)
+        steer.viewModelScope.cancel()
+        fixture.viewModel.viewModelScope.cancel()
     }
 }

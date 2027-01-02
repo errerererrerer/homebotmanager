@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.0.0] - 2027-01-02
+
+The app for the whole team of bots. The server has moved to its own repository, [roost-server](https://github.com/errerererrerer/roost-server).
+
+### Added
+
+- The Decisions tab shows every question of the bots with its reason and the whole plan or change; you answer with your fingerprint, without Telegram
+- Create, remove and restore bots in Settings
+- Connect repositories, switch between them, choose which bots may use them, and manage the keys that you typed in on the PC
+- Stop the running order or leave a note for the coder in the Status tab
+- The chat shows the whole history saved on the PC, how full a long conversation is and what the bot knows only from a summary
+- A plan and a history of orders for each repository
+- The app says when it or the server is too old and which one to update
+- The power of the graphics card in the Power section
+
+### Changed
+
+- This repository holds only the app. The server and the bots are in roost-server
+- The app needs the server 1.0.0 or newer
+
+Good to know:
+- Update the server first; its README tells how to switch from the old repository
+
 ## [0.21.0] - 2027-01-01
 
 Shows on the phone what each commit changed.

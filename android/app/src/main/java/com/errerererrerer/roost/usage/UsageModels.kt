@@ -76,8 +76,55 @@ data class GpuUsage(
     val experimental: Boolean = false
 ) {
     fun hasData(): Boolean =
-        percent != null || memoryUsedMb != null || memoryTotalMb != null ||
-            watts != null || limitWatts != null || temperatureC != null
+        percent != null || memoryUsedMb != null || memoryTotalMb != null || temperatureC != null
+}
+
+data class GpuPower(
+    val number: Int?,
+    val name: String?,
+    val watts: Double,
+    val limitWatts: Double?,
+    val maximum: Maximum? = null
+)
+
+@Serializable
+data class Maximum(
+    val value: Double,
+    val time: Long
+)
+
+@Serializable
+data class GpuMaxima(
+    val percent: Maximum? = null,
+    val watts: Maximum? = null,
+    @SerialName("temperature_c") val temperatureC: Maximum? = null
+)
+
+@Serializable
+data class UsageMaxima(
+    val since: Long? = null,
+    @SerialName("cpu_percent") val cpuPercent: Maximum? = null,
+    @SerialName("cpu_temperature_c") val cpuTemperatureC: Maximum? = null,
+    @SerialName("cpu_watts") val cpuWatts: Maximum? = null,
+    @SerialName("memory_used_mb") val memoryUsedMb: Maximum? = null,
+    @SerialName("output_per_s") val outputPerSecond: Maximum? = null,
+    @SerialName("plug_watts") val plugWatts: Maximum? = null,
+    val gpus: List<GpuMaxima> = emptyList()
+)
+
+fun gpuPowers(cards: List<GpuUsage>?, maxima: UsageMaxima? = null): List<GpuPower> {
+    val all = cards.orEmpty()
+    return all.mapIndexedNotNull { index, card ->
+        card.watts?.let { watts ->
+            GpuPower(
+                number = (index + 1).takeIf { all.size > 1 },
+                name = card.name,
+                watts = watts,
+                limitWatts = card.limitWatts,
+                maximum = maxima?.gpus?.getOrNull(index)?.watts
+            )
+        }
+    }
 }
 
 @Serializable
@@ -152,7 +199,8 @@ data class Usage(
     @SerialName("model_speed") val modelSpeed: ModelSpeed? = null,
     val gpus: List<GpuUsage>? = null,
     @SerialName("uptime_seconds") val uptimeSeconds: Long? = null,
-    @SerialName("response_stats") val responseStats: ResponseStats? = null
+    @SerialName("response_stats") val responseStats: ResponseStats? = null,
+    val maxima: UsageMaxima? = null
 ) {
     fun gpuCards(): List<GpuUsage>? = when {
         gpus != null -> gpus

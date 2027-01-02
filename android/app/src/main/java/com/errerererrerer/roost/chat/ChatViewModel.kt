@@ -40,6 +40,7 @@ enum class ChatError {
     UNPAIRED,
     BOT_FAILED,
     FORGOTTEN,
+    OLDER_FAILED,
     SERVER
 }
 
@@ -58,7 +59,9 @@ data class ChatState(
     val error: ChatError? = null,
     val detail: String? = null,
     val draftFiles: List<ChatFile> = emptyList(),
-    val addingFiles: Boolean = false
+    val addingFiles: Boolean = false,
+    val loadingOlder: Boolean = false,
+    val context: ConversationContext? = null
 )
 
 class ChatViewModel(
@@ -172,9 +175,10 @@ class ChatViewModel(
         if (!current.loaded || current.sending || current.conversation.pendingJobId != null) return
         val conversation = Conversation(
             startNew = true,
-            lastRemoteId = current.conversation.lastRemoteId
+            lastRemoteId = current.conversation.lastRemoteId,
+            firstRemoteId = current.conversation.firstRemoteId
         )
-        mutableState.update { it.copy(conversation = conversation) }
+        mutableState.update { it.copy(conversation = conversation, context = null) }
         viewModelScope.launch { saveCurrent() }
     }
 
@@ -197,15 +201,18 @@ class ChatViewModel(
             for (pageNumber in 0 until 10) {
                 val lastRemoteId = mutableState.value.conversation.lastRemoteId
                 val path = if (lastRemoteId == null) {
-                    "/v1/messages/$bot?limit=30"
+                    "/v1/history/$bot?limit=30"
                 } else {
-                    "/v1/messages/$bot?after=$lastRemoteId&limit=50"
+                    "/v1/history/$bot?after=$lastRemoteId&limit=50"
                 }
                 when (val result = client.get(path)) {
                     is ApiResult.Success -> {
                         val page = parseRemotePage(result.body) ?: return true
                         val current = mutableState.value.conversation
                         val updated = current.withRemote(page, isOpen)
+                        // Before the first answer of a new conversation the PC still describes the old one.
+                        val context = page.context.takeIf { !current.startNew }
+                        mutableState.update { it.copy(context = context) }
                         if (updated != current) {
                             mutableState.update { it.copy(conversation = updated) }
                             saveCurrent()
@@ -221,6 +228,28 @@ class ChatViewModel(
             return true
         } finally {
             remoteMutex.unlock()
+        }
+    }
+
+    fun loadOlder() {
+        val current = mutableState.value
+        val oldest = current.conversation.oldestId
+        if (current.loadingOlder || oldest == null || !current.conversation.hasOlder) return
+        mutableState.update { it.copy(loadingOlder = true, error = null, detail = null) }
+        viewModelScope.launch {
+            val result = client.get("/v1/history/$bot?before=$oldest&limit=50")
+            val page = (result as? ApiResult.Success)?.let { parseRemotePage(it.body) }
+            mutableState.update { latest ->
+                when {
+                    page == null -> latest.copy(loadingOlder = false, error = ChatError.OLDER_FAILED)
+                    // A new conversation was started or the list was replaced in the meantime.
+                    latest.conversation.oldestId != oldest -> latest.copy(loadingOlder = false)
+                    else -> latest.copy(
+                        loadingOlder = false,
+                        conversation = latest.conversation.withOlder(page)
+                    )
+                }
+            }
         }
     }
 
@@ -396,7 +425,14 @@ class ChatViewModel(
                         val conversation = latest.copy(
                             queued = latest.queued.drop(1),
                             outgoingId = null
-                        ).withMessage(ChatMessage(Author.USER, message.text, files = message.files)).copy(
+                        ).withMessage(
+                            ChatMessage(
+                                Author.USER,
+                                message.text,
+                                files = message.files,
+                                jobId = started.jobId
+                            )
+                        ).copy(
                             pendingJobId = started.jobId,
                             startNew = false
                         )
@@ -467,18 +503,20 @@ class ChatViewModel(
                         "waiting" -> mutableState.update { it.copy(offline = false) }
                         "done" -> {
                             val current = mutableState.value.conversation
-                            val conversation = current
-                                .withMessage(
-                                    ChatMessage(
-                                        Author.BOT,
-                                        requireNotNull(job.text),
-                                        stats = job.stats
-                                    )
+                            val answered = current.withMessage(
+                                ChatMessage(
+                                    Author.BOT,
+                                    requireNotNull(job.text),
+                                    stats = job.stats,
+                                    jobId = jobId
                                 )
-                                .copy(
-                                    pendingJobId = null,
-                                    unread = if (isOpen) current.unread else current.unread + 1
-                                )
+                            )
+                            // The history may have delivered this answer already.
+                            val isNew = answered.messages.size > current.messages.size
+                            val conversation = answered.copy(
+                                pendingJobId = null,
+                                unread = if (isOpen || !isNew) current.unread else current.unread + 1
+                            )
                             mutableState.update {
                                 it.copy(
                                     conversation = conversation,

@@ -21,7 +21,8 @@ enum class StatusError {
 data class StatusState(
     val status: ServerStatus? = null,
     val loading: Boolean = false,
-    val error: StatusError? = null
+    val error: StatusError? = null,
+    val versionProblem: VersionProblem? = null
 )
 
 internal fun statusInterval(tab: HomeTab): Long = when (tab) {
@@ -31,6 +32,7 @@ internal fun statusInterval(tab: HomeTab): Long = when (tab) {
 
 class StatusViewModel(
     private val store: BotListStore? = null,
+    private val appVersion: String? = null,
     private val load: suspend () -> ApiResult
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(StatusState())
@@ -72,7 +74,8 @@ class StatusViewModel(
     private suspend fun updateBots(status: ServerStatus) {
         val entries = status.botEntries()
         serverListReceived = true
-        if (entries.isEmpty() || entries == mutableBots.value) return
+        // No valid name among bots is an error; no bots at all means that the owner has removed them.
+        if (entries.isEmpty() && status.bots.isNotEmpty() || entries == mutableBots.value) return
 
         mutableBots.value = entries
         try {
@@ -91,10 +94,18 @@ class StatusViewModel(
             when (val result = load()) {
                 is ApiResult.Success -> {
                     val status = parseStatus(result.body)
+                    val problem = checkVersions(result.body, appVersion)
                     if (status == null) {
-                        mutableState.value = mutableState.value.copy(error = StatusError.SERVER)
+                        mutableState.value = mutableState.value.copy(
+                            error = StatusError.SERVER,
+                            versionProblem = problem
+                        )
                     } else {
-                        mutableState.value = mutableState.value.copy(status = status, error = null)
+                        mutableState.value = mutableState.value.copy(
+                            status = status,
+                            error = null,
+                            versionProblem = problem
+                        )
                         updateBots(status)
                     }
                 }

@@ -1,6 +1,5 @@
 package com.errerererrerer.roost.usage
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -31,7 +30,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalConfiguration
@@ -42,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.errerererrerer.roost.R
 import com.errerererrerer.roost.durationParts
+import com.errerererrerer.roost.formatDateTimeText
 import com.errerererrerer.roost.status.StatusError
 import com.errerererrerer.roost.status.statusBelowName
 import com.errerererrerer.roost.theme.RoostCard
@@ -49,13 +48,6 @@ import com.errerererrerer.roost.theme.SectionTitle
 import com.errerererrerer.roost.theme.SecondaryButton
 import java.time.ZoneId
 import java.util.Locale
-
-internal data class HourlySpeedPoint(val index: Int, val value: Double)
-
-internal fun hourlySpeedPoints(hourly: List<HourlyResponse>): List<HourlySpeedPoint> =
-    hourly.mapIndexedNotNull { index, item ->
-        item.tokS?.let { value -> HourlySpeedPoint(index = index, value = value) }
-    }
 
 internal fun responseSinceText(since: Double?, locale: Locale, zone: ZoneId): String? =
     since?.let { formatDate(it.toLong(), locale, zone) }
@@ -109,15 +101,17 @@ fun UsageScreen(
         val usage = state.usage
         if (usage != null) {
             UptimeRow(usage.uptimeSeconds)
-            CpuSection(usage.cpu, usage.cpuTemperatureC, locale)
-            RamSection(usage.memory, locale)
-            GpuCards(usage.gpuCards(), locale)
-            PowerSection(usage.cpu?.watts, usage.plug, locale)
+            val maxima = usage.maxima
+            CpuSection(usage.cpu, usage.cpuTemperatureC, maxima, locale)
+            RamSection(usage.memory, maxima?.memoryUsedMb, locale)
+            GpuCards(usage.gpuCards(), maxima, locale)
+            PowerSection(usage, locale)
             val periods = usage.tokens.periods()
             val effectivePeriod = if (period.value in periods) period.value else periods.last()
             TokensSection(
                 tokens = usage.tokens,
                 modelSpeed = usage.modelSpeed,
+                maximumSpeed = maxima?.outputPerSecond,
                 period = effectivePeriod,
                 onPeriodChange = { period.value = it },
                 locale = locale,
@@ -149,10 +143,30 @@ fun UsageScreen(
                 }
             }
         }
-        SecondaryButton(
-            text = stringResource(R.string.refresh),
-            onClick = viewModel::refresh
-        )
+        val maximaSince = usage?.maxima?.since
+        if (maximaSince != null) {
+            Text(
+                text = stringResource(R.string.usage_maxima_since, formatMoment(maximaSince, locale)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SecondaryButton(
+                text = stringResource(R.string.refresh),
+                onClick = viewModel::refresh
+            )
+            if (usage?.maxima != null) {
+                SecondaryButton(
+                    text = stringResource(R.string.usage_maxima_reset),
+                    onClick = viewModel::resetMaxima
+                )
+            }
+        }
     }
 }
 
@@ -305,7 +319,7 @@ private fun UsageBotRow(
 }
 
 @Composable
-private fun CpuSection(cpu: CpuUsage?, temperatureC: Double?, locale: Locale) {
+private fun CpuSection(cpu: CpuUsage?, temperatureC: Double?, maxima: UsageMaxima?, locale: Locale) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -334,6 +348,7 @@ private fun CpuSection(cpu: CpuUsage?, temperatureC: Double?, locale: Locale) {
                         )
                     )
                     UsageProgress(percent)
+                    MaximumText(maxima?.cpuPercent, R.string.usage_percent, locale)
                 } else {
                     Text(
                         text = noDataText(R.string.usage_cpu),
@@ -351,6 +366,7 @@ private fun CpuSection(cpu: CpuUsage?, temperatureC: Double?, locale: Locale) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    MaximumText(maxima?.cpuTemperatureC, R.string.usage_degrees, locale)
                 }
                 val cores = cpu?.cores.orEmpty()
                 val coreCount = cpu?.coreCount
@@ -430,7 +446,7 @@ internal fun UsageProgress(
 }
 
 @Composable
-private fun RamSection(memory: MemoryUsage?, locale: Locale) {
+private fun RamSection(memory: MemoryUsage?, maximum: Maximum?, locale: Locale) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -468,6 +484,11 @@ private fun RamSection(memory: MemoryUsage?, locale: Locale) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    MaximumText(
+                        maximum = maximum?.let { it.copy(value = it.value / 1024.0) },
+                        format = R.string.usage_gigabytes,
+                        locale = locale
+                    )
                 } else {
                     Text(
                         text = noDataText(R.string.usage_ram_label),
@@ -481,7 +502,10 @@ private fun RamSection(memory: MemoryUsage?, locale: Locale) {
 }
 
 @Composable
-private fun PowerSection(cpuWatts: Double?, plug: PlugUsage?, locale: Locale) {
+private fun PowerSection(usage: Usage, locale: Locale) {
+    val cpuWatts = usage.cpu?.watts
+    val plug = usage.plug
+    val maxima = usage.maxima
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -507,6 +531,7 @@ private fun PowerSection(cpuWatts: Double?, plug: PlugUsage?, locale: Locale) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    MaximumText(maxima?.plugWatts, R.string.usage_watts, locale)
                 }
                 if (cpuWatts != null) {
                     Text(
@@ -517,6 +542,7 @@ private fun PowerSection(cpuWatts: Double?, plug: PlugUsage?, locale: Locale) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    MaximumText(maxima?.cpuWatts, R.string.usage_watts, locale)
                 } else {
                     Text(
                         text = noDataText(R.string.usage_cpu_power_label),
@@ -524,6 +550,7 @@ private fun PowerSection(cpuWatts: Double?, plug: PlugUsage?, locale: Locale) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                GpuPowerRows(usage.gpuCards(), maxima, locale)
                 if (plug?.watts == null) {
                     Text(
                         text = stringResource(R.string.usage_power_warning),
@@ -540,6 +567,7 @@ private fun PowerSection(cpuWatts: Double?, plug: PlugUsage?, locale: Locale) {
 private fun TokensSection(
     tokens: TokenTable,
     modelSpeed: ModelSpeed?,
+    maximumSpeed: Maximum?,
     period: UsagePeriod,
     onPeriodChange: (UsagePeriod) -> Unit,
     locale: Locale,
@@ -574,6 +602,7 @@ private fun TokensSection(
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    MaximumText(maximumSpeed, R.string.usage_tokens_per_second, locale)
                     val program = modelSpeed.program
                     if (program != null) {
                         Text(
@@ -693,7 +722,7 @@ private fun ResponseStatsSection(
                         text = stringResource(R.string.usage_hourly_speed),
                         style = MaterialTheme.typography.titleSmall
                     )
-                    HourlySpeedChart(stats.hourly)
+                    HourlySpeedChart(stats.hourly, locale)
                 }
                 val responsePeriod = stats.period(period)
                 if (responsePeriod != null) {
@@ -747,43 +776,22 @@ private fun ResponseStatsSection(
     }
 }
 
+private fun formatMoment(epochSeconds: Long, locale: Locale): String =
+    formatDateTimeText(epochSeconds, locale, ZoneId.systemDefault())
+
+/** The highest value since the last reset and when it was measured; nothing before the first one. */
 @Composable
-private fun HourlySpeedChart(hourly: List<HourlyResponse>) {
-    val points = hourlySpeedPoints(hourly)
-    val lineColor = MaterialTheme.colorScheme.primary
-    val baselineColor = MaterialTheme.colorScheme.outlineVariant
-    Canvas(
-        modifier = Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 4.dp)
-    ) {
-        drawLine(
-            color = baselineColor,
-            start = Offset(0f, size.height),
-            end = Offset(size.width, size.height),
-            strokeWidth = 1.dp.toPx()
-        )
-        if (points.isEmpty()) return@Canvas
-        val maxValue = points.maxOf { it.value }.coerceAtLeast(1.0)
-        val divisions = (hourly.size - 1).coerceAtLeast(1).toFloat()
-        var previous: Offset? = null
-        var previousIndex = -1
-        for (point in points) {
-            val x = point.index.toFloat() * size.width / divisions
-            val ratio = (point.value / maxValue).coerceIn(0.0, 1.0).toFloat()
-            val current = Offset(x, size.height - ratio * size.height)
-            val prior = previous
-            if (prior != null && previousIndex + 1 == point.index) {
-                drawLine(
-                    color = lineColor,
-                    start = prior,
-                    end = current,
-                    strokeWidth = 2.dp.toPx()
-                )
-            }
-            drawCircle(color = lineColor, center = current, radius = 2.dp.toPx())
-            previous = current
-            previousIndex = point.index
-        }
-    }
+internal fun MaximumText(maximum: Maximum?, format: Int, locale: Locale) {
+    if (maximum == null) return
+    Text(
+        text = stringResource(
+            R.string.usage_maximum,
+            stringResource(format, formatNumber(maximum.value, locale)),
+            formatMoment(maximum.time, locale)
+        ),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 @Composable

@@ -11,7 +11,7 @@ enum class NoticeKind(val wireName: String) {
     REPLY("reply"),
     REPLY_FAILED("reply_failed"),
     MESSAGE("message"),
-    ORDER_WAITING("order_waiting"),
+    DECISION_WAITING("decision_waiting"),
     ORDER_FINISHED("order_finished"),
     ORDER_LOST("order_lost")
 }
@@ -84,7 +84,7 @@ sealed interface NoticeTarget {
 }
 
 fun Notice.target(): NoticeTarget? = when (kind) {
-    NoticeKind.ORDER_WAITING -> NoticeTarget.Approvals
+    NoticeKind.DECISION_WAITING -> NoticeTarget.Approvals
     NoticeKind.REPLY,
     NoticeKind.REPLY_FAILED,
     NoticeKind.MESSAGE,

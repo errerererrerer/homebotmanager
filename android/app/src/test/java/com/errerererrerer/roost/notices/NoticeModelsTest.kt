@@ -12,7 +12,7 @@ class NoticeModelsTest {
         val body = "{\"seen\":{\"chats\":{},\"orders\":{}},\"notices\":[" +
             "{\"kind\":\"reply\",\"id\":\"1\",\"bot\":\"one\",\"text\":\"hello\"}," +
             "{\"kind\":\"reply_failed\",\"id\":\"2\",\"bot\":\"two\",\"text\":\"\"}," +
-            "{\"kind\":\"order_waiting\",\"id\":\"3\",\"bot\":\"bot-planner\",\"text\":\"plan\"}," +
+            "{\"kind\":\"decision_waiting\",\"id\":\"3\",\"bot\":\"bot-planner\",\"text\":\"plan\"}," +
             "{\"kind\":\"order_finished\",\"id\":\"4\",\"bot\":\"bot-planner\",\"text\":\"done\"}," +
             "{\"kind\":\"order_lost\",\"id\":\"5\",\"bot\":\"bot-planner\",\"text\":\"\"}," +
             "{\"kind\":\"future\",\"id\":\"6\",\"bot\":\"x\",\"text\":\"ignored\"}]}"
@@ -23,7 +23,7 @@ class NoticeModelsTest {
             listOf(
                 NoticeKind.REPLY,
                 NoticeKind.REPLY_FAILED,
-                NoticeKind.ORDER_WAITING,
+                NoticeKind.DECISION_WAITING,
                 NoticeKind.ORDER_FINISHED,
                 NoticeKind.ORDER_LOST
             ),
@@ -82,7 +82,7 @@ class NoticeModelsTest {
 
     @Test
     fun targetsEveryKindAndEmptyBot() {
-        assertEquals(NoticeTarget.Approvals, notice(NoticeKind.ORDER_WAITING, "").target())
+        assertEquals(NoticeTarget.Approvals, notice(NoticeKind.DECISION_WAITING, "").target())
         assertEquals(NoticeTarget.Chat("bot-one"), notice(NoticeKind.REPLY).target())
         assertEquals(NoticeTarget.Chat("bot-one"), notice(NoticeKind.REPLY_FAILED).target())
         assertEquals(
@@ -102,7 +102,7 @@ class NoticeModelsTest {
         assertEquals(targets, targets.map { parseNoticeTarget(it.encode()) })
 
         val longBot = "a".repeat(65)
-        val invalid = listOf<String?>("chat:", "chat:a/b", "chat:$longBot", null, "inne")
+        val invalid = listOf<String?>("chat:", "chat:a/b", "chat:$longBot", null, "other")
         assertEquals(List(5) { null }, invalid.map { parseNoticeTarget(it) })
         assertEquals(
             NoticeTarget.Chat("a".repeat(64)),

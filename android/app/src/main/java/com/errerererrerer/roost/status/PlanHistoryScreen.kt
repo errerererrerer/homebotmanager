@@ -44,19 +44,18 @@ import java.time.ZoneId
 fun PlanHistoryScreen(
     pairing: Pairing,
     container: AppContainer,
+    repos: List<String>,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val planRepo by container.planRepo.collectAsStateWithLifecycle()
+    val repo = chosenRepo(repos, planRepo)
+    // One list for each repository, so a slow answer never lands in the list of another one.
     val historyViewModel: PlanHistoryViewModel = viewModel(
-        key = "plan_history_${pairing.deviceId}"
+        key = "plan_history_${pairing.deviceId}_${repo.orEmpty()}"
     ) {
         PlanHistoryViewModel { before ->
-            val path = if (before == null) {
-                "/v1/status/history"
-            } else {
-                "/v1/status/history?before=$before"
-            }
-            container.signedClient(pairing).get(path)
+            container.signedClient(pairing).get(repoPath("/v1/status/history", repo, before))
         }
     }
     val state by historyViewModel.state.collectAsStateWithLifecycle()
@@ -95,8 +94,12 @@ fun PlanHistoryScreen(
             )
         }
         if (selectedOrder == null) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                RepoFilter(repos, repo) { container.planRepo.value = it }
+            }
             PlanHistoryList(
                 viewModel = historyViewModel,
+                showRepo = repo == null && repos.size > 1,
                 state = state,
                 listState = listState,
                 modifier = Modifier.weight(1f),
@@ -118,6 +121,7 @@ fun PlanHistoryScreen(
 @Composable
 private fun PlanHistoryList(
     viewModel: PlanHistoryViewModel,
+    showRepo: Boolean,
     state: PlanHistoryState,
     listState: LazyListState,
     modifier: Modifier = Modifier,
@@ -164,7 +168,7 @@ private fun PlanHistoryList(
             if (index > 0) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
-            PlanHistoryRow(order, onOpen)
+            PlanHistoryRow(order, showRepo, onOpen)
         }
         if (state.loading && state.orders.isNotEmpty()) {
             item { CircularProgressIndicator() }
@@ -180,7 +184,7 @@ internal fun planHistoryResult(order: PlanOrder): Int? {
 }
 
 @Composable
-private fun PlanHistoryRow(order: PlanOrder, onOpen: (PlanOrder) -> Unit) {
+private fun PlanHistoryRow(order: PlanOrder, showRepo: Boolean, onOpen: (PlanOrder) -> Unit) {
     val locale = LocalConfiguration.current.locales[0]
     val zone = ZoneId.systemDefault()
     val result = planHistoryResult(order)?.let { stringResource(it) }
@@ -194,6 +198,13 @@ private fun PlanHistoryRow(order: PlanOrder, onOpen: (PlanOrder) -> Unit) {
             statusColor = stateRoleColor(planStateColorRole(order.state)),
             nameStyle = MaterialTheme.typography.titleMedium
         )
+        order.repo?.takeIf { showRepo }?.let { repo ->
+            Text(
+                text = repo,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
         order.started?.let { started ->
             Text(
                 text = formatDateText(started, locale, zone),

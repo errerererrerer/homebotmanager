@@ -60,6 +60,19 @@ class UsageModelsTest {
     )
 
     @Test
+    fun gpuPowersNumberOnlySeveralCardsAndSkipUnknownPower() {
+        val first = GpuUsage("First GPU", 10.0, null, null, 100.0, 200.0, null)
+        val second = GpuUsage(null, null, null, null, 50.0, null, null)
+
+        assertEquals(listOf(GpuPower(null, "First GPU", 100.0, 200.0)), gpuPowers(listOf(first)))
+        assertEquals(
+            listOf(GpuPower(1, "First GPU", 100.0, 200.0), GpuPower(3, null, 50.0, null)),
+            gpuPowers(listOf(first, first.copy(watts = null), second))
+        )
+        assertEquals(emptyList<GpuPower>(), gpuPowers(null))
+    }
+
+    @Test
     fun parsesCompleteResponseWithTwentyEightCoresAndUnknownFields() {
         assertEquals(expectedUsage, parseUsage(fullUsageJson))
     }
@@ -103,8 +116,7 @@ class UsageModelsTest {
         assertEquals(true, empty.copy(percent = 1.0).hasData())
         assertEquals(true, empty.copy(memoryUsedMb = 1.0).hasData())
         assertEquals(true, empty.copy(memoryTotalMb = 1.0).hasData())
-        assertEquals(true, empty.copy(watts = 1.0).hasData())
-        assertEquals(true, empty.copy(limitWatts = 1.0).hasData())
+        assertEquals(false, empty.copy(watts = 1.0, limitWatts = 2.0).hasData())
         assertEquals(true, empty.copy(temperatureC = 1.0).hasData())
         assertEquals(true, empty.copy(experimental = false, percent = 1.0).hasData())
     }
@@ -546,8 +558,7 @@ class UsageModelsTest {
         assertEquals(true, empty.copy(percent = 1.0).hasData())
         assertEquals(true, empty.copy(memoryUsedMb = 1.0).hasData())
         assertEquals(true, empty.copy(memoryTotalMb = 1.0).hasData())
-        assertEquals(true, empty.copy(watts = 1.0).hasData())
-        assertEquals(true, empty.copy(limitWatts = 1.0).hasData())
+        assertEquals(false, empty.copy(watts = 1.0, limitWatts = 1.0).hasData())
         assertEquals(true, empty.copy(temperatureC = 1.0).hasData())
     }
 }

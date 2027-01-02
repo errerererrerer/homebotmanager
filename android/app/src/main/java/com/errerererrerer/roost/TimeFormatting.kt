@@ -18,6 +18,12 @@ fun formatTimeText(epochSeconds: Long, locale: Locale, zone: ZoneId): String =
         .withZone(zone)
         .format(Instant.ofEpochSecond(epochSeconds))
 
+fun formatDateTimeText(epochSeconds: Long, locale: Locale, zone: ZoneId): String =
+    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
+        .withLocale(locale)
+        .withZone(zone)
+        .format(Instant.ofEpochSecond(epochSeconds))
+
 data class DurationParts(
     val days: Long,
     val hours: Long,

@@ -27,15 +27,17 @@ class ChatModelsTest {
     }
 
     @Test
-    fun withMessageKeepsOnlyLastHundredMessages() {
+    fun savedConversationKeepsOnlyLastHundredMessages() {
         val conversation = (1..101).fold(
             Conversation(pendingJobId = "job-1", startNew = true)
         ) { current, index ->
             current.withMessage(ChatMessage(Author.USER, "message-$index"))
         }
 
-        assertEquals(100, conversation.messages.size)
-        assertEquals("message-2", conversation.messages.first().text)
+        assertEquals(101, conversation.messages.size)
+        val saved = requireNotNull(decodeConversation(encodeConversation(conversation)))
+        assertEquals(100, saved.messages.size)
+        assertEquals("message-2", saved.messages.first().text)
         assertEquals("message-101", conversation.messages.last().text)
         assertEquals("job-1", conversation.pendingJobId)
         assertEquals(true, conversation.startNew)
@@ -159,9 +161,9 @@ class ChatModelsTest {
         assertEquals(
             RemotePage(
                 messages = listOf(
-                    ChatMessage(Author.USER, "hello", Origin.TELEGRAM, 100L),
-                    ChatMessage(Author.BOT, "answer", Origin.TELEGRAM, 101L),
-                    ChatMessage(Author.BOT, "note", Origin.SCRIPT, 102L)
+                    ChatMessage(Author.USER, "hello", Origin.TELEGRAM, 100L, id = 1L),
+                    ChatMessage(Author.BOT, "answer", Origin.TELEGRAM, 101L, id = 2L),
+                    ChatMessage(Author.BOT, "note", Origin.SCRIPT, 102L, id = 3L)
                 ),
                 lastId = 104L,
                 more = true
@@ -177,7 +179,7 @@ class ChatModelsTest {
     }
 
     @Test
-    fun withRemoteAppendsBoundsHistoryAndPreservesSendingState() {
+    fun withRemoteAppendsMessagesAndPreservesSendingState() {
         val oldMessages = (1..99).map { ChatMessage(Author.USER, "old-$it") }
         val page = RemotePage(
             messages = listOf(
@@ -199,8 +201,7 @@ class ChatModelsTest {
 
         val updated = conversation.withRemote(page)
 
-        assertEquals((oldMessages + page.messages).takeLast(100), updated.messages)
-        assertEquals("old-3", updated.messages.first().text)
+        assertEquals(oldMessages + page.messages, updated.messages)
         assertEquals("remote-3", updated.messages.last().text)
         assertEquals(13L, updated.lastRemoteId)
         assertEquals("job", updated.pendingJobId)
@@ -244,7 +245,162 @@ class ChatModelsTest {
             .withRemote(secondPage)
 
         assertEquals(121, updated.unread)
-        assertEquals(100, updated.messages.size)
+        assertEquals(121, updated.messages.size)
+    }
+
+    @Test
+    fun parseRemotePageReadsHistoryFields() {
+        val page = parseRemotePage(
+            "{\"messages\":[{\"id\":5,\"author\":\"user\",\"origin\":\"app\",\"text\":\"question\",\"time\":9,\"job_id\":\"job\",\"files\":[{\"id\":\"f\",\"name\":\"a.txt\",\"size\":3}]},{\"id\":6,\"author\":\"script\",\"origin\":\"pc\",\"text\":\"note\",\"time\":9}],\"first_id\":2,\"last_id\":6,\"more\":false,\"reset\":true,\"context\":{\"used_tokens\":50,\"summary_at_tokens\":200,\"summarized_before\":5}}"
+        )
+
+        assertEquals(
+            RemotePage(
+                messages = listOf(
+                    ChatMessage(
+                        Author.USER,
+                        "question",
+                        Origin.APP,
+                        9L,
+                        files = listOf(ChatFile("f", "a.txt", 3L)),
+                        id = 5L,
+                        jobId = "job"
+                    ),
+                    ChatMessage(Author.BOT, "note", Origin.SCRIPT, 9L, id = 6L)
+                ),
+                lastId = 6L,
+                more = false,
+                firstId = 2L,
+                reset = true,
+                context = ConversationContext(50L, 200L, 5L)
+            ),
+            page
+        )
+    }
+
+    @Test
+    fun contextPercentNeedsBothNumbersAndStaysInRange() {
+        assertEquals(25, ConversationContext(50L, 200L).percent)
+        assertEquals(100, ConversationContext(900L, 200L).percent)
+        assertEquals(null, ConversationContext(null, 200L).percent)
+        assertEquals(null, ConversationContext(50L, null).percent)
+        assertEquals(null, ConversationContext(50L, 0L).percent)
+    }
+
+    @Test
+    fun ownMessagesFromHistoryReplaceTheLocalCopies() {
+        val stats = MessageStats(outputTokens = 5)
+        val local = Conversation(lastRemoteId = 4L)
+            .withMessage(ChatMessage(Author.USER, "question", jobId = "job"))
+            .withMessage(ChatMessage(Author.BOT, "answer", stats = stats, jobId = "job"))
+        val question = ChatMessage(Author.USER, "question", time = 9L, id = 5L, jobId = "job")
+        val answer = ChatMessage(Author.BOT, "answer", time = 9L, id = 6L, jobId = "job")
+        val page = RemotePage(listOf(question, answer), lastId = 6L, more = false, firstId = 1L)
+
+        val updated = local.withRemote(page)
+
+        assertEquals(listOf(question, answer.copy(stats = stats)), updated.messages)
+        assertEquals(0, updated.unread)
+        assertEquals(1L, updated.firstRemoteId)
+        assertEquals(updated, updated.withMessage(ChatMessage(Author.BOT, "answer", jobId = "job")))
+    }
+
+    @Test
+    fun firstHistoryPageAndResetReplaceOldMessages() {
+        val old = listOf(ChatMessage(Author.BOT, "old"))
+        val page = RemotePage(
+            listOf(ChatMessage(Author.BOT, "from PC", id = 3L)),
+            lastId = 3L,
+            more = false
+        )
+
+        assertEquals(page.messages, Conversation(messages = old).withRemote(page).messages)
+        val reset = Conversation(messages = old, lastRemoteId = 90L).withRemote(page.copy(reset = true))
+        assertEquals(page.messages, reset.messages)
+        assertEquals(3L, reset.lastRemoteId)
+        assertEquals(0, reset.unread)
+    }
+
+    @Test
+    fun olderMessagesAreAddedInFrontUntilTheFirstOne() {
+        val current = Conversation(
+            messages = listOf(ChatMessage(Author.BOT, "five", id = 5L)),
+            lastRemoteId = 5L,
+            firstRemoteId = 2L
+        )
+        assertEquals(true, current.hasOlder)
+
+        val updated = current.withOlder(
+            RemotePage(
+                listOf(
+                    ChatMessage(Author.USER, "two", id = 2L),
+                    ChatMessage(Author.BOT, "five", id = 5L)
+                ),
+                lastId = 5L,
+                more = true,
+                firstId = 2L
+            )
+        )
+
+        assertEquals(listOf("two", "five"), updated.messages.map { it.text })
+        assertEquals(false, updated.hasOlder)
+        assertEquals(false, Conversation().hasOlder)
+        assertEquals(false, Conversation(lastRemoteId = 0L, firstRemoteId = 0L).hasOlder)
+        assertEquals(true, Conversation(lastRemoteId = 5L, firstRemoteId = 2L).hasOlder)
+    }
+
+    @Test
+    fun remotePositionOfOlderAppVersionsIsIgnored() {
+        assertEquals(null, decodeConversation("{\"lastRemoteId\":38000}")?.lastRemoteId)
+    }
+
+    @Test
+    fun messageKeysAreNeverRepeated() {
+        val messages = listOf(
+            ChatMessage(Author.USER, "a", id = 1L, jobId = "job"),
+            ChatMessage(Author.BOT, "b", id = 2L, jobId = "job"),
+            ChatMessage(Author.BOT, "c", id = 3L),
+            ChatMessage(Author.BOT, "c", id = 3L),
+            ChatMessage(Author.BOT, "d")
+        )
+
+        assertEquals(
+            listOf("job-USER-job", "job-BOT-job", "id-3", "repeated-3", "index-4"),
+            messageKeys(messages)
+        )
+    }
+
+    @Test
+    fun summaryMarkerStandsBeforeTheFirstWholeMessage() {
+        val messages = listOf(
+            ChatMessage(Author.USER, "a", id = 4L),
+            ChatMessage(Author.BOT, "b"),
+            ChatMessage(Author.USER, "c", id = 6L)
+        )
+
+        assertEquals(2, summaryMarkerIndex(messages, 5L))
+        assertEquals(null, summaryMarkerIndex(messages, 4L))
+        assertEquals(null, summaryMarkerIndex(messages, 7L))
+        assertEquals(null, summaryMarkerIndex(messages, null))
+    }
+
+    @Test
+    fun messageChangeTellsOlderNewAndOwnMessagesApart() {
+        val first = ChatMessage(Author.BOT, "first", id = 5L)
+        val sent = ChatMessage(Author.USER, "sent", jobId = "job")
+        val older = ChatMessage(Author.USER, "older", id = 2L)
+        val script = ChatMessage(Author.BOT, "script", Origin.SCRIPT, id = 7L)
+
+        assertEquals(MessageChange(0, true, true), messageChange(listOf(first), listOf(first, sent)))
+        assertEquals(
+            MessageChange(0, false, false),
+            messageChange(listOf(first, sent), listOf(first, sent.copy(id = 6L, time = 9L)))
+        )
+        assertEquals(MessageChange(1, false, false), messageChange(listOf(first), listOf(older, first)))
+        assertEquals(MessageChange(0, true, false), messageChange(listOf(first), listOf(first, script)))
+        assertEquals(MessageChange(0, true, true), messageChange(listOf(first), listOf(older)))
+        assertEquals(MessageChange(0, true, false), messageChange(emptyList(), listOf(first)))
+        assertEquals(MessageChange(0, false, false), messageChange(listOf(first), emptyList()))
     }
 
     @Test

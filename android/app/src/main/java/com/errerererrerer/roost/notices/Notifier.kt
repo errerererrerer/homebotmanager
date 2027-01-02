@@ -119,14 +119,14 @@ class Notifier(
         val target = notice.target() ?: return
         val isOrder = when (notice.kind) {
             NoticeKind.REPLY, NoticeKind.REPLY_FAILED, NoticeKind.MESSAGE -> false
-            NoticeKind.ORDER_WAITING,
+            NoticeKind.DECISION_WAITING,
             NoticeKind.ORDER_FINISHED,
             NoticeKind.ORDER_LOST -> true
         }
         val title = when (notice.kind) {
             NoticeKind.REPLY, NoticeKind.MESSAGE -> botLabel
             NoticeKind.REPLY_FAILED -> localizedContext.getString(R.string.notice_reply_failed, botLabel)
-            NoticeKind.ORDER_WAITING -> localizedContext.getString(R.string.notice_order_waiting)
+            NoticeKind.DECISION_WAITING -> localizedContext.getString(R.string.notice_decision_waiting)
             NoticeKind.ORDER_FINISHED -> localizedContext.getString(R.string.notice_order_finished)
             NoticeKind.ORDER_LOST -> localizedContext.getString(R.string.notice_order_lost)
         }

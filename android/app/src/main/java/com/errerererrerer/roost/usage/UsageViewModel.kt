@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class UsageState(
     val usage: Usage? = null,
@@ -18,6 +19,7 @@ data class UsageState(
 )
 
 class UsageViewModel(
+    private val reset: suspend () -> ApiResult = { ApiResult.Offline },
     private val load: suspend () -> ApiResult
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(UsageState())
@@ -26,6 +28,18 @@ class UsageViewModel(
 
     fun refresh() {
         viewModelScope.launch { refreshOnce() }
+    }
+
+    fun resetMaxima() {
+        viewModelScope.launch {
+            // An answer that is still on its way would bring the old values back.
+            refreshMutex.withLock {
+                when (val result = reset()) {
+                    is ApiResult.Success -> loadUsage()
+                    else -> mutableState.value = mutableState.value.copy(error = errorOf(result))
+                }
+            }
+        }
     }
 
     suspend fun watch() {
@@ -39,6 +53,20 @@ class UsageViewModel(
 
     private suspend fun refreshOnce() {
         if (!refreshMutex.tryLock()) return
+        try {
+            loadUsage()
+        } finally {
+            refreshMutex.unlock()
+        }
+    }
+
+    private fun errorOf(result: ApiResult): StatusError = when {
+        result == ApiResult.Offline -> StatusError.OFFLINE
+        result is ApiResult.Refused && result.status == 401 -> StatusError.UNPAIRED
+        else -> StatusError.SERVER
+    }
+
+    private suspend fun loadUsage() {
         mutableState.value = mutableState.value.copy(loading = true)
         try {
             when (val result = load()) {
@@ -50,17 +78,10 @@ class UsageViewModel(
                         mutableState.value = mutableState.value.copy(usage = usage, error = null)
                     }
                 }
-                ApiResult.Offline -> {
-                    mutableState.value = mutableState.value.copy(error = StatusError.OFFLINE)
-                }
-                is ApiResult.Refused -> {
-                    val error = if (result.status == 401) StatusError.UNPAIRED else StatusError.SERVER
-                    mutableState.value = mutableState.value.copy(error = error)
-                }
+                else -> mutableState.value = mutableState.value.copy(error = errorOf(result))
             }
         } finally {
             mutableState.value = mutableState.value.copy(loading = false)
-            refreshMutex.unlock()
         }
     }
 }

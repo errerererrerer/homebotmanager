@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1490" role="img" aria-labelledby="title desc">
   <title id="title">The parts of Roost</title>
-  <desc id="desc">The phone reaches the Roost server on the PC over Tailscale. The server checks every request, passes messages to the Hermes bots, switches the model, sends notifications, reads the PC and saves approvals. Replies can also be copied to Telegram.</desc>
+  <desc id="desc">The phone reaches the Roost server on the PC over Tailscale. The server checks every request, passes messages to the Hermes bots, switches the model, sends notifications, reads the PC and keeps your decisions. Scripts on the PC do the work. Telegram is optional.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#B04D2B"/></marker>
     <marker id="grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#6B675C"/></marker>
@@ -22,7 +22,7 @@
   <rect width="800" height="1490" rx="24" fill="#FAF8F3"/>
   <rect class="card" x="30" y="24" width="500" height="216" rx="18"/>
   <text class="big" x="54" y="66">Android phone</text>
-  <text x="54" y="100">Roost app: Status, Chats, Approvals,</text>
+  <text x="54" y="100">Roost app: Status, Chats, Decisions,</text>
   <text x="54" y="127">Usage, Settings and notifications</text>
   <text class="small" x="54" y="164">Two signing keys in Android Keystore.</text>
   <text class="small" x="54" y="190">The approval key needs a fingerprint</text>
@@ -37,8 +37,8 @@
   <path class="main" d="M150,240V416"/>
   <path class="main" d="M410,420V244"/>
   <path class="side" d="M680,420V246"/>
-  <text class="small" x="556" y="292">copy of</text>
-  <text class="small" x="556" y="318">each reply</text>
+  <text class="small" x="556" y="292">messages</text>
+  <text class="small" x="556" y="318">and answers</text>
   <text class="big" x="440" y="393">Your PC</text>
   <rect class="gate" x="44" y="420" width="712" height="118" rx="18"/>
   <text class="name" x="66" y="458">Every request is checked first</text>
@@ -83,18 +83,18 @@
   <text x="468" y="1148">tokens and speed</text>
   <path class="main" d="M446,1111H358"/>
   <rect class="card" x="44" y="1190" width="310" height="118" rx="18"/>
-  <text class="name" x="66" y="1228">Approvals</text>
-  <text x="66" y="1259">Shows waiting orders,</text>
-  <text x="66" y="1286">saves your decision</text>
+  <text class="name" x="66" y="1228">Decisions, changes</text>
+  <text x="66" y="1259">Shows what bots ask,</text>
+  <text x="66" y="1286">keeps your signed answer</text>
   <rect class="card" x="446" y="1190" width="310" height="118" rx="18"/>
-  <text class="name" x="468" y="1228">Order queue</text>
-  <text x="468" y="1259">Optional. Your own</text>
-  <text x="468" y="1286">program starts the orders</text>
+  <text class="name" x="468" y="1228">Scripts on the PC</text>
+  <text x="468" y="1259">Start the orders, create</text>
+  <text x="468" y="1286">and change the bots</text>
   <path class="main both" d="M358,1249H442"/>
   <path class="main both" d="M560,725V773"/>
   <text class="small" x="580" y="756">ask and answer</text>
   <rect class="card" x="44" y="1328" width="712" height="118" rx="18"/>
   <text class="name" x="66" y="1366">Private data folder</text>
-  <text x="66" y="1397">Paired phones, decisions, token history, backup of bot settings.</text>
+  <text x="66" y="1397">Paired phones, messages, decisions and token history.</text>
   <text x="66" y="1424">Only your user account on the PC can read it.</text>
 </svg>

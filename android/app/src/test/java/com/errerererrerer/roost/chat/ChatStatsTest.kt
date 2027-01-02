@@ -48,7 +48,7 @@ class ChatStatsTest {
         )
 
         assertEquals(
-            ChatMessage(Author.BOT, "bot answer", Origin.TELEGRAM, 100L, stats = expected),
+            ChatMessage(Author.BOT, "bot answer", Origin.TELEGRAM, 100L, stats = expected, id = 1L),
             requireNotNull(page).messages.single()
         )
     }
@@ -180,7 +180,8 @@ class ChatStatsTest {
         val expected = ChatMessage(
             Author.BOT,
             "answer",
-            stats = MessageStats(outputTokens = 400, tokS = 200.0, responseS = 3.0)
+            stats = MessageStats(outputTokens = 400, tokS = 200.0, responseS = 3.0),
+            jobId = jobId
         )
         assertEquals(listOf(expected), viewModel.state.value.conversation.messages)
         assertEquals(listOf(expected), store.conversation.messages)

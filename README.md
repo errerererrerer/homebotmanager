@@ -2,99 +2,72 @@
 
 <img src="docs/logo.svg" alt="Roost logo" width="128">
 
-Roost connects an Android phone to Hermes Agent bots running on one PC; the repository contains the Python server in `roost/` and the Android app in `android/`. It provides signed remote control, status, conversations, approval workflows and a preview of the changes in each commit.
+Roost is an Android app for Hermes Agent bots that run on your own PC. You talk to the bots, see what they do, decide what they may start, look at the changes in each commit and manage bots, repositories and models. You need no Telegram and no cloud.
 
-<img src="docs/screenshots/status.png" alt="Status screen" width="200"> <img src="docs/screenshots/chat.png" alt="Chat screen" width="200"> <img src="docs/screenshots/usage.png" alt="Usage screen" width="200"> <img src="docs/screenshots/settings-dark.png" alt="Dark settings screen" width="200">
+The app needs the server on the PC. The server, the bots and their scripts are in [roost-server](https://github.com/errerererrerer/roost-server).
+
+<img src="docs/screenshots/status.png" alt="Status screen" width="200"> <img src="docs/screenshots/chat.png" alt="Chat screen" width="200"> <img src="docs/screenshots/decisions.png" alt="Decisions screen" width="200"> <img src="docs/screenshots/usage.png" alt="Usage screen" width="200">
 
 ## How it works
 
 <img src="docs/how-it-works.svg" alt="Diagram of the parts of Roost and how they connect" width="600">
 
-See [How Roost works](docs/HOW_IT_WORKS.md) for the same parts step by step.
+The phone talks only to the Roost server, through your own Tailscale network. Nothing is open to the internet. Every request is signed with a key that never leaves the phone, and decisions also need your fingerprint or screen lock.
 
 ## Prerequisites
 
-- Linux with systemd.
-- Python 3.12 or newer.
-- On Debian and Ubuntu, also install the python3-venv package.
-- Tailscale installed and enabled on both the PC and the phone.
-- Hermes Agent bots with API enabled: `API_SERVER_ENABLED`, `API_SERVER_KEY` and `API_SERVER_PORT` in `<name>.env`, with bot data in the adjacent `<name>` directory containing `state.db`.
-- An Android 9 or newer phone.
+- A PC with the [Roost server](https://github.com/errerererrerer/roost-server).
+- A phone with Android 9 or newer.
+- Tailscale on both, signed in to the same account.
 
-## Quick start
+## Installing the app
 
-Replace `/absolute/path/to/bots` with the absolute bot directory. Install JDK 21 and Android SDK 37 before the APK commands and set `ANDROID_HOME` as described below.
+Are you starting from zero? The guide [From a clean Ubuntu to the first order](https://github.com/errerererrerer/roost-server/blob/main/docs/QUICK_START.md) has every step for the PC and the phone.
+
+1. Install the server on the PC first.
+2. Download the APK from the [Releases page](https://github.com/errerererrerer/roost/releases) on the phone and open it.
+3. On the PC, in the folder of the server, run `.venv/bin/python -m roost pair`. It prints a code that works once, for five minutes.
+4. Enter the address of the PC (`http://<pc-name>.<tailnet>.ts.net:8650`) and the code in the app. `.venv/bin/python -m roost check` shows the address.
+5. In Settings turn on **Phone notifications**, so that you see when a bot needs your decision.
+
+To update, install the newer APK over the old one. The pairing and the settings stay.
+
+## What is where
+
+| Tab | What you do there |
+| --- | --- |
+| **Status** | see the plan that is being worked on, its history, recent commits and the bots; stop the work or leave a note for the coder |
+| **Chats** | write to each bot, also with files |
+| **Decisions** | read what a bot wants to do, and approve or reject it with your fingerprint |
+| **Usage** | the load of the PC, power and used tokens, and the highest values so far with their time; the button next to Refresh starts them again |
+| **Settings**, the gear at the top | bots, repositories, keys, model, notifications, language and the paired phone |
+
+When something does not work, see [Troubleshooting](https://github.com/errerererrerer/roost-server/blob/main/docs/TROUBLESHOOTING.md).
+
+## Versions of the app and the server
+
+The app compares its version with the server. When one of them is too old for the other one, a card at the top of each tab says which one to update and to which version. Everything that still works stays available.
+
+An app before 1.0 has no such card. With a server of 1.0 or newer it shows "This app is too old for the Roost server on the PC" in the chat with the first bot, once a day and without a notification, and its Approvals tab only says that something went wrong. Install the newest APK over it; the pairing stays.
+
+**Coming from 0.21.0 or older:** the server used to be in this repository. It has moved to [roost-server](https://github.com/errerererrerer/roost-server), and its README tells how to switch. Update the app and the server on the same day.
+
+## Language
+
+The app is in English. You can switch it to Polish in Settings. To add a language, create `android/app/src/main/res/values-<code>/strings.xml` and add one entry to `LANGUAGE_OPTIONS`.
+
+## Building the app yourself
+
+Install JDK 21 and Android SDK 37 and set `ANDROID_HOME` to the folder of the SDK.
 
 ```console
 git clone https://github.com/errerererrerer/roost.git
-cd roost
-./install.sh /absolute/path/to/bots
-(cd android && ./gradlew assembleDebug)
-adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-.venv/bin/python -m roost pair --config ~/.config/roost/roost.toml
+cd roost/android
+./gradlew testDebugUnitTest assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`install.sh` installs or updates the server and preserves existing settings when run again. Tailscale setup may require `sudo`. On the phone, allow installation from the computer; USB debugging must be enabled for `adb`.
-`install.sh` proposes `$HERMES_HOME`; if it is empty and `~/.hermes` exists, it proposes `~/.hermes`. It lists ready bots and skipped bots with the reason for each skip. Set `API_SERVER_ENABLED=true` in each bot `.env` so that Hermes opens its API. The installer skips bots whose API is turned off. Each bot needs an `API_SERVER_KEY` of at least 16 characters; with several bots, each has a separate `API_SERVER_PORT`. Use separate `<name>.env` files or the Hermes layout with the default bot's `.env` in the Hermes root and profile `.env` files in `profiles/<name>/`.
-
-When `install.sh` offers to pair a phone, answer `n` until the app is installed. The last command prints a one-time code: enter it in the app together with the address printed by `check`. If the server must keep running without a login, also run `loginctl enable-linger`.
-
-## Manual installation
-
-Use these separate commands when you do not want to run `install.sh`. Then build, install and pair the app as in Quick start.
-
-```console
-python3 -m venv .venv
-.venv/bin/pip install .
-.venv/bin/python -m roost init --bots-dir /absolute/path/to/bots
-.venv/bin/python -m roost check --config ~/.config/roost/roost.toml
-.venv/bin/python -m roost service --config ~/.config/roost/roost.toml
-systemctl --user daemon-reload
-systemctl --user enable --now roost
-systemctl --user restart roost
-tailscale serve --bg --tcp 8650 tcp://127.0.0.1:8650
-```
-
-The `--bots-dir` option accepts both layouts: separate `<name>.env` files or the Hermes root with profiles in `profiles/<name>/`.
-
-## Building and installing the Android app
-
-A ready APK is attached to each release on the [Releases page](https://github.com/errerererrerer/roost/releases). It is signed with a different key than your own build, so uninstall one before you install the other.
-
-Install JDK 21 and Android SDK 37 and set `ANDROID_HOME` to the Android SDK directory. The Quick start Gradle command builds the debug APK; `adb install -r android/app/build/outputs/apk/debug/app-debug.apk` installs the APK. Updates require the same signing key. Keep the debug key from `~/.android/debug.keystore` and never publish it.
-
-The app lets you choose English or Polish in the Settings screen, available from the gear icon on each main tab. The screen also contains notifications, Appearance (Light, Dark, or Same as phone), Model selection, and phone unpairing and shows the app version from the package. To add another language, create `res/values-<code>/strings.xml` and add one entry to `LANGUAGE_OPTIONS`.
-
-The app shows models found in Basalt, Ollama and llama-server and switches all bots to them.
-
-## Pairing a phone
-
-Run `.venv/bin/python -m roost pair --config ~/.config/roost/roost.toml` to create a one-time code, then enter the PC address and code in the app. The app sends `POST /v1/pair` with `code`, `name`, `device_key`, and `approval_key`. The server stores two distinct public P-256 keys and returns `device_id`.
-
-The code is valid for five minutes and one use. Five failed attempts invalidate it. Private keys never leave Android Keystore.
-
-## Revoking a phone
-
-Use Unpair phone in Settings or run `.venv/bin/python -m roost revoke <id> --config ~/.config/roost/roost.toml` to disconnect a phone. Revocation removes its registration, nonces, and saved conversations.
-
-## Network access
-
-The server listens only on `127.0.0.1:8650`. Enter `http://<pc-name>.<tailnet>.ts.net:8650` in the app. Never expose the port to the internet or the local network, and do not use `tailscale funnel`.
-
-## Security notes
-
-The server listens only on `127.0.0.1` and is available to devices on the user's Tailscale network.
-A paired, unlocked phone can write to bots without a fingerprint.
-Approvals and model changes require a fingerprint or screen lock.
-A lost phone can be disconnected with the `revoke` command.
-
-## Documentation
-
-- See [How Roost works](docs/HOW_IT_WORKS.md) for diagrams of the parts and the message flow.
-- See [Server configuration](docs/CONFIGURATION.md) for the full TOML example, field reference and server startup.
-- See [HTTP API](docs/API.md) for endpoint details and response fields.
-- See [Approval queue builder guide](docs/PLANNER.md) for the queue format, status and decision commands.
-- See [Security details](docs/SECURITY_DETAILS.md) for request signing, limits and state-file protections.
+Your own build is signed with another key than the APK from the Releases page, so uninstall one before you install the other. An update needs the same key: keep `~/.android/debug.keystore` and never publish it.
 
 ## Reporting vulnerabilities
 

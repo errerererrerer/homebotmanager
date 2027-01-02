@@ -335,20 +335,19 @@ class StatusViewModelTest {
     }
 
     @Test
-    fun emptyServerBotsPreserveNonemptyList() = runTest {
+    fun botsThatTheOwnerRemovedLeaveTheListAndInvalidNamesDoNot() = runTest {
         useStatusTestMain()
-        val saved = listOf(BotEntry("saved-bot", "Saved"))
-        val store = StatusBotListStore(saved)
-        var result: ApiResult = ApiResult.Success(validBody)
+        val store = StatusBotListStore(listOf(BotEntry("saved-bot", "Saved")))
+        var result: ApiResult = ApiResult.Success(serverBody)
         val viewModel = StatusViewModel(store) { result }
         runCurrent()
-
         viewModel.refresh()
         advanceUntilIdle()
-        assertEquals(saved, viewModel.bots.value)
-        assertEquals(emptyList<List<BotEntry>>(), store.saves)
+        assertEquals(listOf(serverEntry), viewModel.bots.value)
 
-        result = ApiResult.Success(serverBody)
+        result = ApiResult.Success(
+            validBody.replace("\"bots\":[]", "\"bots\":[{\"name\":\"Not valid\",\"state\":\"running\",\"tasks\":0}]")
+        )
         viewModel.refresh()
         advanceUntilIdle()
         assertEquals(listOf(serverEntry), viewModel.bots.value)
@@ -356,8 +355,8 @@ class StatusViewModelTest {
         result = ApiResult.Success(validBody)
         viewModel.refresh()
         advanceUntilIdle()
-        assertEquals(listOf(serverEntry), viewModel.bots.value)
-        assertEquals(listOf(listOf(serverEntry)), store.saves)
+        assertEquals(emptyList<BotEntry>(), viewModel.bots.value)
+        assertEquals(listOf(listOf(serverEntry), emptyList()), store.saves)
     }
 
     @Test

@@ -236,8 +236,8 @@ class ChatViewModelTest {
         assertEquals(
             Conversation(
                 messages = listOf(
-                    ChatMessage(Author.USER, "hello"),
-                    ChatMessage(Author.BOT, "answer")
+                    ChatMessage(Author.USER, "hello", jobId = jobId),
+                    ChatMessage(Author.BOT, "answer", jobId = jobId)
                 ),
                 unread = 1
             ),
@@ -389,7 +389,7 @@ class ChatViewModelTest {
         assertEquals("GET", transport.requests.single().method)
         assertEquals("/v1/chat/bot-coder/$jobId", transport.requests.single().path)
         assertEquals(null, viewModel.state.value.conversation.pendingJobId)
-        assertEquals(ChatMessage(Author.BOT, "answer"), viewModel.state.value.conversation.messages.single())
+        assertEquals(ChatMessage(Author.BOT, "answer", jobId = jobId), viewModel.state.value.conversation.messages.single())
         assertEquals(viewModel.state.value.conversation, store.saves.single())
         viewModel.viewModelScope.cancel()
     }
@@ -669,7 +669,7 @@ class ChatViewModelTest {
             "GET /v1/chat/bot-coder/$jobId", "GET /v1/chat/bot-coder/$jobId"
         )
         assertEquals(null, viewModel.state.value.conversation.pendingJobId)
-        assertEquals(listOf(ChatMessage(Author.BOT, "answer")), viewModel.state.value.conversation.messages)
+        assertEquals(listOf(ChatMessage(Author.BOT, "answer", jobId = jobId)), viewModel.state.value.conversation.messages)
         assertEquals(null, viewModel.state.value.error)
         viewModel.viewModelScope.cancel()
     }
@@ -932,7 +932,7 @@ class ChatViewModelTest {
         val watcher = launch { viewModel.watchRemote() }
         runCurrent()
 
-        transport.assertRequests("GET /v1/messages/bot-coder?limit=30")
+        transport.assertRequests("GET /v1/history/bot-coder?limit=30")
         assertEquals(7L, viewModel.state.value.conversation.lastRemoteId)
         assertEquals(
             ChatMessage(Author.USER, "from telegram", Origin.TELEGRAM, 123L),
@@ -946,8 +946,8 @@ class ChatViewModelTest {
         advanceTimeBy(1)
         runCurrent()
         transport.assertRequests(
-            "GET /v1/messages/bot-coder?limit=30",
-            "GET /v1/messages/bot-coder?after=7&limit=50"
+            "GET /v1/history/bot-coder?limit=30",
+            "GET /v1/history/bot-coder?after=7&limit=50"
         )
         assertEquals(1, store.saves.size)
         watcher.cancel()
@@ -995,8 +995,8 @@ class ChatViewModelTest {
         val watcher = launch { viewModel.watchRemote() }
         runCurrent()
 
-        val expectedPaths = listOf("GET /v1/messages/bot-coder?limit=30") +
-            (1 until 10).map { "GET /v1/messages/bot-coder?after=$it&limit=50" }
+        val expectedPaths = listOf("GET /v1/history/bot-coder?limit=30") +
+            (1 until 10).map { "GET /v1/history/bot-coder?after=$it&limit=50" }
         assertEquals(expectedPaths, transport.requests.map { "${it.method} ${it.path}" })
         assertEquals(10L, viewModel.state.value.conversation.lastRemoteId)
         assertEquals(10, store.saves.size)
@@ -1039,8 +1039,8 @@ class ChatViewModelTest {
             assertEquals("after retry", viewModel.state.value.conversation.messages.single().text)
             assertEquals(1, store.saves.size)
             transport.assertRequests(
-                "GET /v1/messages/bot-coder?after=4&limit=50",
-                "GET /v1/messages/bot-coder?after=4&limit=50"
+                "GET /v1/history/bot-coder?after=4&limit=50",
+                "GET /v1/history/bot-coder?after=4&limit=50"
             )
             watcher.cancel()
             runCurrent()
@@ -1392,6 +1392,92 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun loadOlderAddsMessagesInFrontAndReportsFailure() = runTest {
+        useChatTestMain()
+        val transport = ChatTestTransport()
+        val newest = ChatMessage(Author.BOT, "newest", id = 9L)
+        val store = ChatTestStore(
+            Conversation(messages = listOf(newest), lastRemoteId = 9L, firstRemoteId = 1L)
+        )
+        val viewModel = makeChatViewModel(transport, store)
+        runCurrent()
+
+        viewModel.loadOlder()
+        runCurrent()
+        assertEquals(ChatError.OLDER_FAILED, viewModel.state.value.error)
+        assertEquals(false, viewModel.state.value.loadingOlder)
+
+        transport.responses += ApiResult.Success(
+            "{\"messages\":[{\"id\":1,\"author\":\"user\",\"text\":\"oldest\",\"time\":1}],\"first_id\":1,\"last_id\":1,\"more\":true}"
+        )
+        viewModel.loadOlder()
+        viewModel.loadOlder()
+        assertEquals(true, viewModel.state.value.loadingOlder)
+        runCurrent()
+        viewModel.loadOlder()
+        runCurrent()
+
+        assertEquals(null, viewModel.state.value.error)
+        assertEquals(
+            listOf("oldest", "newest"),
+            viewModel.state.value.conversation.messages.map { it.text }
+        )
+        assertEquals(9L, viewModel.state.value.conversation.lastRemoteId)
+        transport.assertRequests(
+            "GET /v1/history/bot-coder?before=9&limit=50",
+            "GET /v1/history/bot-coder?before=9&limit=50"
+        )
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun contextIsHiddenUntilNewConversationHasAnAnswer() = runTest {
+        useChatTestMain()
+        val body = "{\"messages\":[],\"last_id\":9,\"more\":false," +
+            "\"context\":{\"used_tokens\":50,\"summary_at_tokens\":200,\"summarized_before\":4}}"
+        val transport = ChatTestTransport()
+        transport.defaultResult = ApiResult.Success(body)
+        val viewModel = makeChatViewModel(transport, ChatTestStore(Conversation(lastRemoteId = 9L)))
+        val watcher = launch { viewModel.watchRemote() }
+        runCurrent()
+        assertEquals(ConversationContext(50L, 200L, 4L), viewModel.state.value.context)
+
+        viewModel.newConversation()
+        assertEquals(null, viewModel.state.value.context)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(null, viewModel.state.value.context)
+        watcher.cancel()
+        runCurrent()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun answerFromHistoryIsNotAddedOrCountedTwice() = runTest {
+        useChatTestMain()
+        val transport = ChatTestTransport()
+        transport.responses += ApiResult.Success("{\"status\":\"waiting\"}")
+        transport.responses += ApiResult.Success(
+            "{\"messages\":[{\"id\":5,\"author\":\"bot\",\"origin\":\"app\",\"text\":\"answer\",\"time\":1,\"job_id\":\"$jobId\"}],\"last_id\":5,\"more\":false}"
+        )
+        transport.responses += ApiResult.Success("{\"status\":\"done\",\"text\":\"answer\"}")
+        val store = ChatTestStore(Conversation(pendingJobId = jobId, lastRemoteId = 4L))
+        val viewModel = makeChatViewModel(transport, store)
+        runCurrent()
+        val watcher = launch { viewModel.watchRemote() }
+        runCurrent()
+        advanceTimeBy(3_000)
+        runCurrent()
+
+        assertEquals(null, viewModel.state.value.conversation.pendingJobId)
+        assertEquals(listOf("answer"), viewModel.state.value.conversation.messages.map { it.text })
+        assertEquals(1, viewModel.state.value.conversation.unread)
+        watcher.cancel()
+        runCurrent()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun watchRemoteUsesRequestedInterval() = runTest {
         useChatTestMain()
         val transport = ChatTestTransport()
@@ -1411,8 +1497,8 @@ class ChatViewModelTest {
 
         assertEquals(2, transport.requests.size)
         transport.assertRequests(
-            "GET /v1/messages/bot-coder?limit=30",
-            "GET /v1/messages/bot-coder?after=7&limit=50"
+            "GET /v1/history/bot-coder?limit=30",
+            "GET /v1/history/bot-coder?after=7&limit=50"
         )
         watcher.cancel()
         runCurrent()

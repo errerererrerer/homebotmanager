@@ -61,6 +61,7 @@ data class PlanProgress(
 data class PlanOrder(
     val id: String,
     val plan: String,
+    val repo: String? = null,
     val state: String? = null,
     val groups: List<PlanGroup> = emptyList(),
     @SerialName("name") val name: String? = null,
@@ -109,9 +110,11 @@ data class ServerStatus(
     @SerialName("group_running") val groupRunning: Boolean?,
     val models: List<ModelInfo> = emptyList(),
     val approvals: Boolean = true,
+    val repos: List<String> = emptyList(),
     val photos: Boolean? = null,
     @SerialName("plan_progress") val planProgress: PlanProgress? = null,
-    @SerialName("request_time") val requestTime: Long? = null
+    @SerialName("request_time") val requestTime: Long? = null,
+    val server: ServerInfo? = null
 ) {
     fun botEntries(): List<BotEntry> {
         val seen = mutableSetOf<String>()
@@ -126,6 +129,16 @@ data class ServerStatus(
 }
 
 private val statusJson = Json { ignoreUnknownKeys = true }
+
+/** Reads only what the version check needs, so that it also works when the rest of the answer has changed. */
+@Serializable
+private data class ServerPart(val server: ServerInfo? = null)
+
+fun checkVersions(body: String, appVersion: String?): VersionProblem? = try {
+    versionProblem(statusJson.decodeFromString(ServerPart.serializer(), body).server, appVersion)
+} catch (_: IllegalArgumentException) {
+    null
+}
 
 fun parseStatus(body: String): ServerStatus? = try {
     statusJson.decodeFromString(ServerStatus.serializer(), body)

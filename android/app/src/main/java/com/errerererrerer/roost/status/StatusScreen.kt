@@ -29,9 +29,12 @@ import com.errerererrerer.roost.theme.StateLabel
 @Composable
 fun StatusScreen(
     viewModel: StatusViewModel,
+    planRepo: String?,
+    onPlanRepo: (String?) -> Unit,
     onPairAgain: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenCommits: () -> Unit,
+    steerControls: @Composable (order: String) -> Unit,
     modeCard: @Composable (currentMode: String, models: List<ModelInfo>, readOnly: Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -47,12 +50,21 @@ fun StatusScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionTitle(text = stringResource(R.string.status_plan))
+                    RepoFilter(status.repos, planRepo, onPlanRepo)
                     if (progress != null) {
+                        val orderRepo = progress.order?.repo
+                        if (orderRepo != null && planRepo == null && status.repos.size > 1) {
+                            Text(
+                                text = stringResource(R.string.repo_of_plan, orderRepo),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
                         PlanProgressCard(
                             progress,
                             requestTime = status.requestTime,
                             showEstimates = true
                         )
+                        progress.order?.takeIf { it.state == "running" }?.let { steerControls(it.id) }
                     } else {
                         RoostCard {
                             Text(

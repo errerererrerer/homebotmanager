@@ -220,7 +220,7 @@ class ChatFilesTest {
             "{\"message\":\"\",\"new_conversation\":false,\"message_id\":\"${"a".repeat(32)}\",\"files\":[{\"id\":\"$fileId\",\"name\":\"one.txt\",\"size\":5}]}",
             transport.requests[1].body.decodeToString()
         )
-        assertEquals(listOf(ChatMessage(Author.USER, "", files = listOf(chat))), viewModel.state.value.conversation.messages)
+        assertEquals(listOf(ChatMessage(Author.USER, "", files = listOf(chat), jobId = jobId)), viewModel.state.value.conversation.messages)
         assertEquals(false, File(directory, fileId).exists())
         viewModel.viewModelScope.cancel()
     }

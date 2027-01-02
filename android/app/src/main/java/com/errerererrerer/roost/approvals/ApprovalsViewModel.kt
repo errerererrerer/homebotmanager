@@ -13,24 +13,16 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 
-enum class ApprovalError {
-    OFFLINE,
-    UNPAIRED,
-    SERVER,
-    NO_KEY,
-    UNLOCK_UNAVAILABLE,
-    CHANGED,
-    GONE,
-    ALREADY_DECIDED
-}
-
 data class ApprovalsState(
-    val orders: List<Order>? = null,
+    val questions: Questions? = null,
     val loading: Boolean = false,
     val deciding: String? = null,
     val sent: Map<String, Decision> = emptyMap(),
     val error: ApprovalError? = null
 )
+
+/** Errors after which the list is read again, because the question on the screen is out of date. */
+private val outdatedErrors = setOf(ApprovalError.CHANGED, ApprovalError.GONE, ApprovalError.ALREADY_DECIDED)
 
 class ApprovalsViewModel(private val client: SignedClient) : ViewModel() {
     private val mutableState = MutableStateFlow(ApprovalsState())
@@ -51,33 +43,18 @@ class ApprovalsViewModel(private val client: SignedClient) : ViewModel() {
     private suspend fun refreshOnce(manual: Boolean) {
         if (!refreshMutex.tryLock()) return
         mutableState.update { it.copy(loading = true) }
-        val previousError = mutableState.value.error
-        val retainDecisionError = !manual &&
-            (previousError == ApprovalError.CHANGED || previousError == ApprovalError.GONE)
+        val keptError = mutableState.value.error.takeIf { !manual && it in outdatedErrors }
         try {
-            when (val result = client.get("/v1/approvals")) {
-                is ApiResult.Success -> {
-                    val orders = parseOrders(result.body)
-                    if (orders == null) {
-                        mutableState.update {
-                            it.copy(error = if (retainDecisionError) previousError else ApprovalError.SERVER)
-                        }
-                    } else {
-                        mutableState.update {
-                            it.copy(
-                                orders = orders,
-                                error = if (retainDecisionError) previousError else null
-                            )
-                        }
-                    }
-                }
-                ApiResult.Offline -> mutableState.update {
-                    it.copy(error = if (retainDecisionError) previousError else ApprovalError.OFFLINE)
-                }
-                is ApiResult.Refused -> mutableState.update {
-                    val error = if (result.status == 401) ApprovalError.UNPAIRED else ApprovalError.SERVER
-                    it.copy(error = if (retainDecisionError) previousError else error)
-                }
+            val result = client.get("/v1/decisions")
+            val questions = (result as? ApiResult.Success)?.let { parseQuestions(it.body) }
+            val error = when {
+                questions != null -> null
+                result is ApiResult.Offline -> ApprovalError.OFFLINE
+                result is ApiResult.Refused && result.status == 401 -> ApprovalError.UNPAIRED
+                else -> ApprovalError.SERVER
+            }
+            mutableState.update {
+                it.copy(questions = questions ?: it.questions, error = keptError ?: error)
             }
         } finally {
             mutableState.update { it.copy(loading = false) }
@@ -86,55 +63,29 @@ class ApprovalsViewModel(private val client: SignedClient) : ViewModel() {
     }
 
     fun decide(
-        order: Order,
+        question: Question,
         decision: Decision,
         unlock: suspend (Signature) -> UnlockResult
     ) {
         if (mutableState.value.deciding != null) return
-        val body = decisionBody(order, decision)
-        mutableState.update { it.copy(deciding = order.id, error = null) }
+        val body = decisionBody(question, decision)
+        mutableState.update { it.copy(deciding = question.id, error = null) }
         viewModelScope.launch {
             try {
-                val signature = client.approvalSignature()
-                if (signature == null) {
-                    mutableState.update { it.copy(error = ApprovalError.NO_KEY) }
-                    return@launch
-                }
-                when (val unlocked = unlock(signature)) {
-                    UnlockResult.Cancelled -> Unit
-                    UnlockResult.Unavailable -> mutableState.update {
-                        it.copy(error = ApprovalError.UNLOCK_UNAVAILABLE)
+                when (val result = client.sendApproved("/v1/decisions/${question.id}", body, unlock)) {
+                    ApprovedResult.Cancelled -> Unit
+                    ApprovedResult.Sent -> {
+                        mutableState.update { it.copy(sent = it.sent + (question.id to decision)) }
+                        refreshOnce(manual = false)
                     }
-                    is UnlockResult.Unlocked -> {
-                        when (val result = client.postApproved("/v1/approvals/${order.id}", body, unlocked.signature)) {
-                            is ApiResult.Success -> mutableState.update {
-                                it.copy(sent = it.sent + (order.id to decision), error = null)
-                            }
-                            ApiResult.Offline -> mutableState.update {
-                                it.copy(error = ApprovalError.OFFLINE)
-                            }
-                            is ApiResult.Refused -> {
-                                val error = decisionError(result)
-                                mutableState.update { it.copy(error = error) }
-                                if (error == ApprovalError.CHANGED || error == ApprovalError.GONE) {
-                                    refreshOnce(manual = false)
-                                }
-                            }
-                        }
+                    is ApprovedResult.Failed -> {
+                        mutableState.update { it.copy(error = result.error) }
+                        if (result.error in outdatedErrors) refreshOnce(manual = false)
                     }
                 }
             } finally {
                 mutableState.update { it.copy(deciding = null) }
             }
         }
-    }
-
-    private fun decisionError(result: ApiResult.Refused): ApprovalError = when {
-        result.status == 409 && result.detail == "order changed" -> ApprovalError.CHANGED
-        result.status == 409 && result.detail == "already decided" -> ApprovalError.ALREADY_DECIDED
-        result.status == 409 && result.detail == "not waiting" -> ApprovalError.GONE
-        result.status == 404 -> ApprovalError.GONE
-        result.status == 401 -> ApprovalError.UNPAIRED
-        else -> ApprovalError.SERVER
     }
 }
